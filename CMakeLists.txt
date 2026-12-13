@@ -50,7 +50,7 @@ if(EXISTS "${PREMIERE_SDK_DIR}/Examples/Headers/PrSDKTransmit.h")
     "${PREMIERE_SDK_DIR}/Examples/Headers"
     "${PREMIERE_SDK_DIR}/Examples/Utils")
   target_compile_definitions(ScreenToPhone PRIVATE UNICODE _UNICODE PRWIN_ENV)
-  target_link_libraries(ScreenToPhone PRIVATE s2p_core)
+  target_link_libraries(ScreenToPhone PRIVATE s2p_core shell32 user32)
   message(STATUS "Premiere SDK found: building ScreenToPhone.prm")
 else()
   message(STATUS "Premiere SDK not found at ${PREMIERE_SDK_DIR} - skipping plugin (core + test app only)")
