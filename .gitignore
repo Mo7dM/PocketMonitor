@@ -1,0 +1,7 @@
+build/
+out/
+.vs/
+*.user
+CMakeUserPresets.json
+# Adobe SDK is licensed separately; never commit it
+sdk/

@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#000000">
+<title>Premiere Monitor</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; touch-action: manipulation; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+  #hud {
+    position: fixed; left: 12px; top: calc(12px + env(safe-area-inset-top)); right: 12px;
+    display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
+    font: 13px/1.2 -apple-system, system-ui, sans-serif; color: #fff;
+    transition: opacity .3s; pointer-events: none;
+  }
+  #hud.hidden { opacity: 0; }
+  .pill { background: rgba(0,0,0,.6); padding: 6px 10px; border-radius: 999px; }
+  #dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #e33; margin-right: 6px; }
+  #dot.on { background: #3c6; }
+  button {
+    pointer-events: auto; background: rgba(255,255,255,.15); color: #fff; border: 0;
+    padding: 6px 12px; border-radius: 999px; font: inherit;
+  }
+  #wait {
+    position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+    color: #888; font: 15px -apple-system, system-ui, sans-serif; text-align: center; padding: 24px;
+  }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="wait">Waiting for Premiere&hellip;<br><small>Press play or scrub the timeline.</small></div>
+<div id="hud">
+  <span class="pill"><span id="dot"></span><span id="state">connecting</span></span>
+  <span class="pill" id="stats">&ndash;</span>
+  <button id="fs">Fullscreen</button>
+</div>
+<script>
+(() => {
+  const canvas = document.getElementById('c');
+  const ctx = canvas.getContext('2d');
+  const hud = document.getElementById('hud');
+  const dot = document.getElementById('dot');
+  const stateEl = document.getElementById('state');
+  const statsEl = document.getElementById('stats');
+  const wait = document.getElementById('wait');
+
+  let ws = null, retry = 500, decoding = false, pending = null;
+  let frames = 0, bytes = 0, lastStat = performance.now(), lastW = 0, lastH = 0;
+
+  function setState(text, ok) { stateEl.textContent = text; dot.classList.toggle('on', ok); }
+
+  function fit() {
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.round(innerWidth * dpr);
+    canvas.height = Math.round(innerHeight * dpr);
+    if (lastBitmap) draw(lastBitmap);
+  }
+
+  let lastBitmap = null;
+  function draw(bmp) {
+    const cw = canvas.width, ch = canvas.height;
+    const s = Math.min(cw / bmp.width, ch / bmp.height);
+    const w = bmp.width * s, h = bmp.height * s;
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, cw, ch);
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(bmp, (cw - w) / 2, (ch - h) / 2, w, h);
+  }
+
+  // Decode only the newest frame; frames that arrive mid-decode replace each other.
+  async function show(blob) {
+    if (decoding) { pending = blob; return; }
+    decoding = true;
+    try {
+      const bmp = await createImageBitmap(blob);
+      if (lastBitmap) lastBitmap.close();
+      lastBitmap = bmp;
+      lastW = bmp.width; lastH = bmp.height;
+      draw(bmp);
+      wait.style.display = 'none';
+    } catch (e) { /* corrupt frame: skip */ }
+    decoding = false;
+    if (pending) { const p = pending; pending = null; show(p); }
+  }
+
+  function connect() {
+    setState('connecting', false);
+    ws = new WebSocket(`ws://${location.host}/ws`);
+    ws.binaryType = 'blob';
+    ws.onopen = () => { retry = 500; setState('live', true); };
+    ws.onmessage = (ev) => {
+      if (typeof ev.data === 'string') return;
+      frames++; bytes += ev.data.size;
+      show(ev.data);
+    };
+    ws.onclose = () => {
+      setState('reconnecting', false);
+      setTimeout(connect, retry);
+      retry = Math.min(retry * 2, 5000);
+    };
+    ws.onerror = () => ws.close();
+  }
+
+  setInterval(() => {
+    const now = performance.now(), dt = (now - lastStat) / 1000;
+    const fps = frames / dt, mbps = bytes * 8 / dt / 1e6;
+    statsEl.textContent = lastW ? `${lastW}×${lastH} · ${fps.toFixed(0)} fps · ${mbps.toFixed(1)} Mb/s` : '–';
+    frames = 0; bytes = 0; lastStat = now;
+  }, 1000);
+
+  // Tap toggles the HUD; it also auto-hides after a few seconds.
+  let hideTimer;
+  function poke() {
+    hud.classList.remove('hidden');
+    clearTimeout(hideTimer);
+    hideTimer = setTimeout(() => hud.classList.add('hidden'), 3000);
+  }
+  document.addEventListener('click', (e) => {
+    if (e.target.id === 'fs') return;
+    if (hud.classList.contains('hidden')) poke(); else hud.classList.add('hidden');
+  });
+  document.getElementById('fs').addEventListener('click', () => {
+    const el = document.documentElement;
+    if (document.fullscreenElement) document.exitFullscreen();
+    else if (el.requestFullscreen) el.requestFullscreen().catch(() => {});
+    else if (el.webkitRequestFullscreen) el.webkitRequestFullscreen();
+    poke();
+  });
+
+  // Keep the screen awake where the browser allows it (needs a secure context on most phones).
+  async function wakeLock() {
+    try { if ('wakeLock' in navigator) await navigator.wakeLock.request('screen'); } catch (e) {}
+  }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) wakeLock(); });
+
+  addEventListener('resize', fit);
+  fit();
+  poke();
+  wakeLock();
+  connect();
+})();
+</script>
+</body>
+</html>
