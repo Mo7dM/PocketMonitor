@@ -23,12 +23,13 @@ if (-not $isAdmin -and -not $DryRun) {
     $argList = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "`"$PSCommandPath`"", "-Elevated")
     if ($Uninstall) { $argList += "-Uninstall" }
     try {
-        Start-Process powershell.exe -Verb RunAs -ArgumentList $argList
+        # Wait for the admin window so Install.cmd sees the real result.
+        $child = Start-Process powershell.exe -Verb RunAs -ArgumentList $argList -Wait -PassThru
+        exit $child.ExitCode
     } catch {
         Write-Host "Administrator permission was not given, so nothing was changed." -ForegroundColor Yellow
         exit 1
     }
-    exit 0
 }
 
 Write-Host "ScreenToPhone - $action" -ForegroundColor Cyan
@@ -61,7 +62,13 @@ try {
     $target = Join-Path $dest $PluginFile
 
     # --- 4. Adobe apps that load transmit plug-ins must be closed ---------
-    $apps = @{ "Adobe Premiere Pro" = "Premiere Pro"; "AfterFX" = "After Effects"; "Adobe Media Encoder" = "Media Encoder" }
+    $apps = @{
+        "Adobe Premiere Pro"        = "Premiere Pro"
+        "Adobe Premiere Pro (Beta)" = "Premiere Pro (Beta)"
+        "AfterFX"                   = "After Effects"
+        "AfterFX (Beta)"            = "After Effects (Beta)"
+        "Adobe Media Encoder"       = "Media Encoder"
+    }
     if (-not $DryRun) {
         while ($true) {
             $running = $apps.Keys | Where-Object { Get-Process -Name $_ -ErrorAction SilentlyContinue } |
@@ -87,15 +94,18 @@ try {
             Write-Host "ScreenToPhone was not installed." -ForegroundColor Green
         }
     } else {
+        # Drop the "downloaded from the internet" mark before copying, so
+        # Windows doesn't block the plug-in when Premiere loads it.
+        Unblock-File $source -ErrorAction SilentlyContinue
         New-Item -ItemType Directory -Force $dest | Out-Null
         Copy-Item $source $target -Force
-        Unblock-File $target -ErrorAction SilentlyContinue  # drop the "downloaded from internet" mark
         Write-Host "Installed to $target" -ForegroundColor Green
         Write-Host ""
         Write-Host "Next:"
         Write-Host "  1. Open Premiere Pro > Edit > Preferences > Playback"
         Write-Host "  2. Under Video Device, tick 'ScreenToPhone (Wi-Fi monitor)'"
         Write-Host "  3. Click Setup to see the address to open on your phone"
+        Write-Host "     (it contains a secret key and changes each time Premiere starts)"
         Write-Host "  4. If Windows Firewall asks about Premiere, allow Private networks"
     }
     Finish 0

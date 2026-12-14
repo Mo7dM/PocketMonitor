@@ -1,21 +1,27 @@
 ScreenToPhone - watch your Premiere Pro timeline on your phone over Wi-Fi
 =========================================================================
+Not affiliated with or endorsed by Adobe.
 
 INSTALL
+  0. If you downloaded a zip: right-click it > "Extract All..." first
   1. Double-click Install.cmd
+     (Windows SmartScreen may warn because the files are not code-signed:
+      "More info" > "Run anyway")
   2. Click "Yes" when Windows asks for administrator permission
-  3. If Premiere Pro is open, close it when asked
+  3. If Premiere Pro / After Effects / Media Encoder is open, close it when asked
 
 TURN IT ON
   1. Open Premiere Pro > Edit > Preferences > Playback
   2. Under "Video Device", tick "ScreenToPhone (Wi-Fi monitor)"
   3. Click "Setup": it shows the address to open on your phone
-     (it is also copied to the clipboard)
-  4. If Windows Firewall asks about Premiere, allow "Private networks"
+  4. If Windows Firewall asks about Premiere, allow "Private networks" only
 
 WATCH
   Open the address on your phone (same Wi-Fi as the PC),
   then play or scrub the timeline.
+  The address contains a secret key and changes each time Premiere starts.
+  Anyone who has the full address and is on your network can watch,
+  so don't share it.
 
 REMOVE
   Double-click Uninstall.cmd
