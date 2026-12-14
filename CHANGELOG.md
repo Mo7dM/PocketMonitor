@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.1 (2026-12-14)
+
+- Renamed from ScreenToPhone to PocketMonitor.
+- The installer removes the old ScreenToPhone.prm, so the two can't fight over the port.
+- Settings from the old name (including the phone password) are moved over the first time, so bookmarked addresses keep working.
+
 ## 0.1.0 (2026-12-14)
 
 First public version.

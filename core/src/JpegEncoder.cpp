@@ -8,7 +8,7 @@
 #include <cstdio>
 #include <cstring>
 
-namespace s2p::detail {
+namespace pmon::detail {
 
 namespace {
 template <typename T> void safeRelease(T*& p) { if (p) { p->Release(); p = nullptr; } }
@@ -157,4 +157,4 @@ done:
     return okResult;
 }
 
-} // namespace s2p::detail
+} // namespace pmon::detail

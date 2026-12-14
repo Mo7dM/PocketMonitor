@@ -1,4 +1,4 @@
-#include "s2p/StreamCore.h"
+#include "pmon/StreamCore.h"
 
 #include "JpegEncoder.h"
 #include "Sha1Base64.h"
@@ -26,7 +26,7 @@ namespace {
 #include "ViewerPage.inc"
 } // namespace
 
-namespace s2p {
+namespace pmon {
 
 using namespace std::chrono_literals;
 using Clock = std::chrono::steady_clock;
@@ -373,7 +373,7 @@ struct StreamCore::Impl {
             recordBadKey(peerIp);
             sendText(s, "403 Forbidden",
                      "Missing or wrong password in the address.\nOpen the full address shown in Premiere Pro: "
-                     "Preferences > Playback > ScreenToPhone > Setup.");
+                     "Preferences > Playback > PocketMonitor > Setup.");
             return;
         }
 
@@ -686,4 +686,4 @@ std::string StreamCore::lastError() const {
     return impl_->lastError;
 }
 
-} // namespace s2p
+} // namespace pmon

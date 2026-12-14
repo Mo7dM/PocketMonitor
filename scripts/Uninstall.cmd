@@ -1,5 +1,5 @@
 @echo off
-rem Double-click to remove ScreenToPhone from Premiere Pro.
+rem Double-click to remove PocketMonitor from Premiere Pro.
 if not exist "%~dp0installer.ps1" goto notextracted
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0installer.ps1" -Uninstall %*
 if errorlevel 1 pause

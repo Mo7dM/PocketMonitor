@@ -6,7 +6,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#000000">
-<title>Premiere Monitor</title>
+<title>PocketMonitor</title>
 <style>
   html, body { margin: 0; height: 100%; background: #000; overflow: hidden; touch-action: manipulation; }
   canvas { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contain; }
@@ -119,7 +119,7 @@
       if (r.status === 403) {
         wait.style.display = 'flex';
         wait.textContent = 'Wrong or missing password in this address. ' +
-          'Open the full address from Premiere Pro: Preferences › Playback › ScreenToPhone › Setup.';
+          'Open the full address from Premiere Pro: Preferences › Playback › PocketMonitor › Setup.';
         return false;
       }
     } catch (e) { /* PC unreachable: keep retrying */ }

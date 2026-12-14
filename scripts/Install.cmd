@@ -1,7 +1,7 @@
 @echo off
-rem Double-click to install ScreenToPhone into Premiere Pro.
+rem Double-click to install PocketMonitor into Premiere Pro.
 if not exist "%~dp0installer.ps1" goto notextracted
-if not exist "%~dp0ScreenToPhone.prm" if not exist "%~dp0..\build\Release\ScreenToPhone.prm" goto notextracted
+if not exist "%~dp0PocketMonitor.prm" if not exist "%~dp0..\build\Release\PocketMonitor.prm" goto notextracted
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0installer.ps1" %*
 if errorlevel 1 pause
 exit /b %errorlevel%

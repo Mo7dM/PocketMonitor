@@ -1,4 +1,4 @@
-// ScreenToPhone streaming core.
+// PocketMonitor streaming core.
 // Accepts raw BGRA frames from any source (Premiere Transmit plugin, test app),
 // downsizes + JPEG-encodes them on a worker thread and broadcasts them to phone
 // browsers over WebSocket. Slow clients drop frames instead of queueing.
@@ -16,7 +16,7 @@
 #include <string>
 #include <vector>
 
-namespace s2p {
+namespace pmon {
 
 struct StreamConfig {
     uint16_t port = 8765;      // first port to try
@@ -65,4 +65,4 @@ private:
     std::unique_ptr<Impl> impl_;
 };
 
-} // namespace s2p
+} // namespace pmon

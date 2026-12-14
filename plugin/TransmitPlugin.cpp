@@ -1,4 +1,4 @@
-// ScreenToPhone - Premiere Pro Transmit plugin.
+// PocketMonitor - Premiere Pro Transmit plugin.
 //
 // Premiere pushes every Program Monitor frame (playback and scrubbing) to
 // PushVideo(). We hand the pixels to StreamCore, which encodes and streams
@@ -16,7 +16,7 @@
 #include "SPBasic.h"
 
 #include "Settings.h"
-#include "s2p/StreamCore.h"
+#include "pmon/StreamCore.h"
 
 #include <windows.h>
 
@@ -29,15 +29,15 @@ namespace {
 // Fixed identity so Premiere remembers the user's selection across launches.
 // prPluginID holds the GUID as text (char mGUID[37]).
 const char kPluginGuid[] = "6C1E2A57-3B0D-4F7E-9A51-53325050484E";
-const char16_t kDisplayName[] = u"ScreenToPhone (Wi-Fi monitor)";
+const char16_t kDisplayName[] = u"PocketMonitor (phone over Wi-Fi)";
 
 // Interface version of the host, from the entry point. Fields and functions
 // added in version 4 are only touched when the host knows about them.
 csSDK_int32 gHostInterfaceVersion = 0;
 
 struct PluginState {
-    s2p::PluginSettings settings;
-    std::unique_ptr<s2p::StreamCore> core;
+    pmon::PluginSettings settings;
+    std::unique_ptr<pmon::StreamCore> core;
     SPBasicSuite* basic = nullptr;
     PrSDKPPixSuite* ppix = nullptr;
     bool videoActive = false;
@@ -80,12 +80,12 @@ tmResult Startup(tmStdParms* ioStdParms, tmPluginInfo* outInfo) {
         }
     }
 
-    s2p::StreamConfig cfg;
+    pmon::StreamConfig cfg;
     cfg.port = static_cast<uint16_t>(st->settings.port);
     cfg.maxWidth = st->settings.maxWidth;
     cfg.jpegQuality = st->settings.jpegQuality;
     cfg.fixedKey = st->settings.key;
-    st->core = std::make_unique<s2p::StreamCore>(cfg); // not started yet: see ensureServer()
+    st->core = std::make_unique<pmon::StreamCore>(cfg); // not started yet: see ensureServer()
 
     ioStdParms->ioPrivatePluginData = st;
 
@@ -148,8 +148,8 @@ tmResult SetupDialog(tmStdParms* ioStdParms, prParentWnd inParent) {
 
     if (!st->core->running()) {
         const std::wstring msg = L"The streaming server could not start:\n" + widen(st->core->lastError()) +
-                                 L"\n\nYou can change the port in the settings file:\n" + s2p::PluginSettings::path();
-        MessageBoxW(owner, msg.c_str(), L"ScreenToPhone", MB_OK | MB_ICONWARNING);
+                                 L"\n\nYou can change the port in the settings file:\n" + pmon::PluginSettings::path();
+        MessageBoxW(owner, msg.c_str(), L"PocketMonitor", MB_OK | MB_ICONWARNING);
         return tmResult_Success;
     }
 
@@ -166,13 +166,13 @@ tmResult SetupDialog(tmStdParms* ioStdParms, prParentWnd inParent) {
     }
     msg += L"\nThe address stays the same, so you can bookmark it. Its password (key=) is in the settings file.";
     msg += L"\nPhones connected: " + std::to_wstring(st->core->clientCount());
-    msg += L"\nSettings file: " + s2p::PluginSettings::path();
+    msg += L"\nSettings file: " + pmon::PluginSettings::path();
     if (!urls.empty()) {
         msg += L"\n\nCopy the first address to the clipboard?";
-        if (MessageBoxW(owner, msg.c_str(), L"ScreenToPhone", MB_YESNO | MB_ICONINFORMATION) == IDYES)
+        if (MessageBoxW(owner, msg.c_str(), L"PocketMonitor", MB_YESNO | MB_ICONINFORMATION) == IDYES)
             copyToClipboard(owner, widen(urls[0]));
     } else {
-        MessageBoxW(owner, msg.c_str(), L"ScreenToPhone", MB_OK | MB_ICONINFORMATION);
+        MessageBoxW(owner, msg.c_str(), L"PocketMonitor", MB_OK | MB_ICONINFORMATION);
     }
     return tmResult_Success;
 }

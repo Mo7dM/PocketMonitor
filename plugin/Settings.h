@@ -1,4 +1,4 @@
-// Plugin settings stored in %APPDATA%\ScreenToPhone\settings.ini
+// Plugin settings stored in %APPDATA%\PocketMonitor\settings.ini
 // (simple key=value file, created with defaults on first run).
 #pragma once
 
@@ -12,7 +12,7 @@
 #include <cstring>
 #include <string>
 
-namespace s2p {
+namespace pmon {
 
 struct PluginSettings {
     int port = 8765;
@@ -52,14 +52,26 @@ struct PluginSettings {
         wchar_t* appdata = nullptr;
         std::wstring dir;
         if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, nullptr, &appdata))) {
-            dir = std::wstring(appdata) + L"\\ScreenToPhone";
+            dir = std::wstring(appdata) + L"\\PocketMonitor";
             CoTaskMemFree(appdata);
         }
         return dir;
     }
     static std::wstring path() { return folder() + L"\\settings.ini"; }
 
+    // This plug-in was first released as ScreenToPhone. Keep that version's
+    // settings (and so its phone address) by moving its folder over once.
+    static void moveOldSettings() {
+        if (folder().empty() || GetFileAttributesW(folder().c_str()) != INVALID_FILE_ATTRIBUTES) return;
+        wchar_t* appdata = nullptr;
+        if (FAILED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, nullptr, &appdata))) return;
+        const std::wstring old = std::wstring(appdata) + L"\\ScreenToPhone";
+        CoTaskMemFree(appdata);
+        MoveFileW(old.c_str(), folder().c_str()); // fails harmlessly if there is no old folder
+    }
+
     void load() {
+        moveOldSettings();
         FILE* f = nullptr;
         if (_wfopen_s(&f, path().c_str(), L"r") != 0 || !f) { key = newRandomKey(); save(); return; }
         char line[256];
@@ -101,7 +113,7 @@ struct PluginSettings {
         CreateDirectoryW(folder().c_str(), nullptr);
         FILE* f = nullptr;
         if (_wfopen_s(&f, path().c_str(), L"w") != 0 || !f) return;
-        fprintf(f, "; ScreenToPhone settings - restart Premiere Pro after editing\n");
+        fprintf(f, "; PocketMonitor settings - restart Premiere Pro after editing\n");
         fprintf(f, "port = %d\nmaxWidth = %d\nquality = %d\ninvert = %d\n", port, maxWidth, jpegQuality, invert ? 1 : 0);
         fprintf(f, "; Password in the phone address. Change it to your own (6-64 letters,\n"
                    "; digits, - _ .) or delete the line to get a new random one.\n");
@@ -110,4 +122,4 @@ struct PluginSettings {
     }
 };
 
-} // namespace s2p
+} // namespace pmon

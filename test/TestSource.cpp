@@ -1,6 +1,6 @@
 // Feeds synthetic 1920x1080 frames into StreamCore so the phone viewer can be
-// tested without Premiere. Usage: s2p_testsource [port] [seconds]  (0 = run forever)
-#include "s2p/StreamCore.h"
+// tested without Premiere. Usage: pmon_testsource [port] [seconds]  (0 = run forever)
+#include "pmon/StreamCore.h"
 
 #include <chrono>
 #include <cmath>
@@ -11,7 +11,7 @@
 #include <vector>
 
 int main(int argc, char** argv) {
-    s2p::StreamConfig cfg;
+    pmon::StreamConfig cfg;
     if (argc > 1) {
         const int p = std::atoi(argv[1]);
         if (p < 1 || p > 65535) { std::fprintf(stderr, "invalid port %s\n", argv[1]); return 1; }
@@ -19,7 +19,7 @@ int main(int argc, char** argv) {
     }
     const int seconds = argc > 2 ? std::atoi(argv[2]) : 0;
 
-    s2p::StreamCore core(cfg);
+    pmon::StreamCore core(cfg);
     if (!core.start()) {
         std::fprintf(stderr, "start failed: %s\n", core.lastError().c_str());
         return 1;

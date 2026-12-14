@@ -1,14 +1,15 @@
-# ScreenToPhone installer. Normally started by double-clicking Install.cmd or
+# PocketMonitor installer. Normally started by double-clicking Install.cmd or
 # Uninstall.cmd. Asks for administrator rights by itself (Adobe's plug-in folder
 # is under Program Files), waits for Adobe apps to close, then copies or removes
-# ScreenToPhone.prm.
+# PocketMonitor.prm.
 param(
     [switch]$Uninstall,
     [switch]$DryRun,   # show what would happen, change nothing, no admin prompt
     [switch]$Elevated  # internal: set when we relaunched ourselves as admin
 )
 $ErrorActionPreference = "Stop"
-$PluginFile = "ScreenToPhone.prm"
+$PluginFile = "PocketMonitor.prm"
+$OldPluginFile = "ScreenToPhone.prm"  # name used by version 0.1.0
 $action = if ($Uninstall) { "Uninstall" } else { "Install" }
 
 function Finish([int]$code) {
@@ -32,7 +33,7 @@ if (-not $isAdmin -and -not $DryRun) {
     }
 }
 
-Write-Host "ScreenToPhone - $action" -ForegroundColor Cyan
+Write-Host "PocketMonitor - $action" -ForegroundColor Cyan
 Write-Host ""
 
 try {
@@ -81,9 +82,19 @@ try {
 
     # --- 5. Copy or remove -------------------------------------------------
     if ($DryRun) {
+        $old = Join-Path $dest $OldPluginFile
+        if (Test-Path $old) { Write-Host "[dry run] would remove the old version: $old" }
         if ($Uninstall) { Write-Host "[dry run] would remove $target" }
         else { Write-Host "[dry run] would copy $source"; Write-Host "          to $target" }
         Finish 0
+    }
+
+    # The plug-in was first released as ScreenToPhone. Two copies would both
+    # try to use the same port, so the old one always goes.
+    $oldTarget = Join-Path $dest $OldPluginFile
+    if (Test-Path $oldTarget) {
+        Remove-Item $oldTarget -Force
+        Write-Host "Removed the old version: $oldTarget" -ForegroundColor Green
     }
 
     if ($Uninstall) {
@@ -91,7 +102,7 @@ try {
             Remove-Item $target -Force
             Write-Host "Removed $target" -ForegroundColor Green
         } else {
-            Write-Host "ScreenToPhone was not installed." -ForegroundColor Green
+            Write-Host "PocketMonitor was not installed." -ForegroundColor Green
         }
     } else {
         # Drop the "downloaded from the internet" mark before copying, so
@@ -103,7 +114,7 @@ try {
         Write-Host ""
         Write-Host "Next:"
         Write-Host "  1. Open Premiere Pro > Edit > Preferences > Playback"
-        Write-Host "  2. Under Video Device, tick 'ScreenToPhone (Wi-Fi monitor)'"
+        Write-Host "  2. Under Video Device, tick 'PocketMonitor (phone over Wi-Fi)'"
         Write-Host "  3. Click Setup to see the address to open on your phone"
         Write-Host "     (it ends with a short password and stays the same, so you can bookmark it)"
         Write-Host "  4. If Windows Firewall asks about Premiere, allow Private networks"

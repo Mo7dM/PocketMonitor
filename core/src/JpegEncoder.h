@@ -8,7 +8,7 @@
 
 struct IWICImagingFactory;
 
-namespace s2p::detail {
+namespace pmon::detail {
 
 class JpegEncoder {
 public:
@@ -30,4 +30,4 @@ private:
     std::vector<uint8_t> scaled_;
 };
 
-} // namespace s2p::detail
+} // namespace pmon::detail

@@ -1,6 +1,6 @@
-// Loads ScreenToPhone.prm the way Premiere does and drives it through its
+// Loads PocketMonitor.prm the way Premiere does and drives it through its
 // lifecycle with fake host suites. Run without Premiere:
-//   s2p_pluginhosttest <path-to-ScreenToPhone.prm>
+//   pmon_pluginhosttest <path-to-PocketMonitor.prm>
 // Exit code 0 = all checks passed.
 #include "PrSDKTransmit.h"
 #include "PrSDKPPixSuite.h"
@@ -15,6 +15,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <string>
 #include <vector>
 
 namespace {
@@ -86,7 +87,7 @@ bool portStillOpen(int port) {
 } // namespace
 
 int main(int argc, char** argv) {
-    if (argc < 2) { std::fprintf(stderr, "usage: %s ScreenToPhone.prm\n", argv[0]); return 2; }
+    if (argc < 2) { std::fprintf(stderr, "usage: %s PocketMonitor.prm\n", argv[0]); return 2; }
     WSADATA wsa;
     WSAStartup(MAKEWORD(2, 2), &wsa);
 
@@ -139,7 +140,7 @@ int main(int argc, char** argv) {
     CHECK(m.Startup(&sp, &info) == tmResult_Success, "Startup succeeds");
     CHECK(info.outVideoAvailable == kPrTrue && info.outAudioAvailable == kPrFalse, "offers video only");
     CHECK(info.outPushAudioAvailable == kPrFalse && info.outHasStreaming == kPrFalse, "v4 info fields set explicitly");
-    CHECK(info.outDisplayName[0] == u'S', "display name set");
+    CHECK(std::u16string(reinterpret_cast<const char16_t*>(info.outDisplayName)).rfind(u"PocketMonitor", 0) == 0, "display name set");
     CHECK(std::strlen(info.outIdentifier.mGUID) == 36, "plug-in GUID set");
 
     CHECK(newPortListening() == 0, "no port opened by Startup alone");

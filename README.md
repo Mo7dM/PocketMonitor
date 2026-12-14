@@ -1,4 +1,4 @@
-# ScreenToPhone
+# PocketMonitor
 
 A free plugin for **Adobe Premiere Pro** (Windows) that lets you watch the Program Monitor live on your phone over Wi‑Fi. Nothing to install on the phone: it just opens a web page.
 
@@ -6,16 +6,16 @@ A free plugin for **Adobe Premiere Pro** (Windows) that lets you watch the Progr
 Premiere (Transmit plugin) -> downscale + JPEG (WIC) -> WebSocket -> phone browser
 ```
 
-> **Status: early / experimental (v0.1.0).** The plugin is tested against the Premiere Pro SDK with an automated host simulation, but has seen little real-world use yet. Bug reports are welcome.
+> **Status: early / experimental (v0.1.1).** The plugin is tested against the Premiere Pro SDK with an automated host simulation, but has seen little real-world use yet. Bug reports are welcome.
 
 > Not affiliated with, endorsed or sponsored by Adobe. Adobe and Premiere Pro are trademarks of Adobe Inc.
 
 ## Install (users)
 
-1. Download `ScreenToPhone-<version>.zip` from the **Releases** page of this repository.
+1. Download `PocketMonitor-<version>.zip` from the **Releases** page of this repository.
 2. Right-click the zip, choose **Extract All…**, then open the extracted folder.
 3. Double-click **`Install.cmd`** and click **Yes** when Windows asks for administrator permission. It waits for Premiere Pro to close if it is open.
-4. In Premiere Pro: **Edit → Preferences → Playback**. Under **Video Device**, tick **ScreenToPhone (Wi‑Fi monitor)** and click **Setup**.
+4. In Premiere Pro: **Edit → Preferences → Playback**. Under **Video Device**, tick **PocketMonitor (phone over Wi‑Fi)** and click **Setup**.
 5. Open the address shown on your phone. The phone must be on the same Wi‑Fi as the PC. Then play or scrub the timeline.
 
 To remove it, double-click **`Uninstall.cmd`**.
@@ -37,7 +37,7 @@ Notes:
 
 ## Settings
 
-Settings are in `%APPDATA%\ScreenToPhone\settings.ini`. Restart Premiere Pro after editing it.
+Settings are in `%APPDATA%\PocketMonitor\settings.ini`. Restart Premiere Pro after editing it.
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -60,18 +60,18 @@ Requirements: Visual Studio 2022 (C++ workload), CMake 3.20+ and the Adobe Premi
    ctest --test-dir build -C Release --output-on-failure
    cmake --build build --config Release --target dist
    ```
-   The last step creates `build\dist\ScreenToPhone\` (run `Install.cmd` from there) and `build\dist\ScreenToPhone-<version>.zip`.
+   The last step creates `build\dist\PocketMonitor\` (run `Install.cmd` from there) and `build\dist\PocketMonitor-<version>.zip`.
 
 Without the SDK, only the streaming core and the test app are built.
 
 ### Try it without Premiere
 
 ```powershell
-.\build\Release\s2p_testsource.exe
+.\build\Release\pmon_testsource.exe
 ```
 This streams a moving test pattern. Open one of the printed addresses on your phone. The test app makes a new random key every time it starts.
 
-Note: `ctest` loads the plugin like Premiere does, so it creates `%APPDATA%\ScreenToPhone\settings.ini` if it doesn't exist yet.
+Note: `ctest` loads the plugin like Premiere does, so it creates `%APPDATA%\PocketMonitor\settings.ini` if it doesn't exist yet.
 
 ### Layout
 
@@ -79,7 +79,7 @@ Note: `ctest` loads the plugin like Premiere does, so it creates `%APPDATA%\Scre
 |---|---|
 | `core/` | Streaming engine: frame intake, JPEG encoding, HTTP + WebSocket server. Doesn't depend on Adobe. |
 | `web/index.html` | Phone viewer page, embedded into the binary at build time. |
-| `plugin/` | Premiere Pro Transmit plugin (`ScreenToPhone.prm`). |
+| `plugin/` | Premiere Pro Transmit plugin (`PocketMonitor.prm`). |
 | `test/TestSource.cpp` | Test-pattern streamer, no Premiere needed. |
 | `test/PluginHostTest.cpp` | Loads the `.prm` with fake host suites and checks its whole lifecycle. |
 | `scripts/` | Double-click installer (`Install.cmd`, `Uninstall.cmd`, `installer.ps1`). |

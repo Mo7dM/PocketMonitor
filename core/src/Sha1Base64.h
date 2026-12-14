@@ -5,7 +5,7 @@
 #include <cstdint>
 #include <string>
 
-namespace s2p::detail {
+namespace pmon::detail {
 
 inline std::array<uint8_t, 20> sha1(const std::string& msg) {
     uint32_t h0 = 0x67452301, h1 = 0xEFCDAB89, h2 = 0x98BADCFE, h3 = 0x10325476, h4 = 0xC3D2E1F0;
@@ -62,4 +62,4 @@ inline std::string websocketAccept(const std::string& clientKey) {
     return base64(digest.data(), digest.size());
 }
 
-} // namespace s2p::detail
+} // namespace pmon::detail
