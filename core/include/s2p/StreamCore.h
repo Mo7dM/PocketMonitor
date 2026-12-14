@@ -3,8 +3,8 @@
 // downsizes + JPEG-encodes them on a worker thread and broadcasts them to phone
 // browsers over WebSocket. Slow clients drop frames instead of queueing.
 //
-// Access control: every URL carries a random secret key (?k=...), generated
-// on each start(). Requests without it are refused, as are requests whose
+// Access control: every URL carries a secret key (?k=...): StreamConfig::fixedKey,
+// or a random one generated on each start(). Requests without it are refused, as are requests whose
 // Host is not an IP address/localhost (DNS rebinding) and WebSocket upgrades
 // whose Origin is a different site (cross-site WebSocket hijacking).
 #pragma once
@@ -23,6 +23,7 @@ struct StreamConfig {
     int jpegQuality = 75;      // 1..100
     int maxConnections = 8;    // simultaneous HTTP + WebSocket connections
     bool requireKey = true;    // refuse requests without the secret key
+    std::string fixedKey;      // URL-safe key to use; empty = new random key on every start()
 };
 
 class StreamCore {

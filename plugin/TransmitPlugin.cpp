@@ -84,6 +84,7 @@ tmResult Startup(tmStdParms* ioStdParms, tmPluginInfo* outInfo) {
     cfg.port = static_cast<uint16_t>(st->settings.port);
     cfg.maxWidth = st->settings.maxWidth;
     cfg.jpegQuality = st->settings.jpegQuality;
+    cfg.fixedKey = st->settings.key;
     st->core = std::make_unique<s2p::StreamCore>(cfg); // not started yet: see ensureServer()
 
     ioStdParms->ioPrivatePluginData = st;
@@ -163,7 +164,7 @@ tmResult SetupDialog(tmStdParms* ioStdParms, prParentWnd inParent) {
             for (size_t i = 1; i < urls.size() && i < 4; ++i) msg += L"    " + widen(urls[i]) + L"\n";
         }
     }
-    msg += L"\nThe address contains a secret key and changes every time Premiere Pro starts.";
+    msg += L"\nThe address stays the same, so you can bookmark it. Its password (key=) is in the settings file.";
     msg += L"\nPhones connected: " + std::to_wstring(st->core->clientCount());
     msg += L"\nSettings file: " + s2p::PluginSettings::path();
     if (!urls.empty()) {

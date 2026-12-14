@@ -62,7 +62,7 @@ if(EXISTS "${PREMIERE_SDK_DIR}/Examples/Headers/PrSDKTransmit.h")
   add_executable(s2p_pluginhosttest test/PluginHostTest.cpp)
   target_include_directories(s2p_pluginhosttest PRIVATE ${SDK_INCLUDES})
   target_compile_definitions(s2p_pluginhosttest PRIVATE PRWIN_ENV)
-  target_link_libraries(s2p_pluginhosttest PRIVATE ws2_32)
+  target_link_libraries(s2p_pluginhosttest PRIVATE ws2_32 iphlpapi)
   add_dependencies(s2p_pluginhosttest ScreenToPhone)
   add_test(NAME plugin_host COMMAND s2p_pluginhosttest "$<TARGET_FILE:ScreenToPhone>")
 

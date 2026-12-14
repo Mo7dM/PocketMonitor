@@ -11,6 +11,7 @@
 
 #include <winsock2.h>
 #include <windows.h>
+#include <iphlpapi.h>
 
 #include <cstdio>
 #include <cstring>
@@ -55,26 +56,31 @@ SPBasicSuite gBasic{};
 SPBasicSuite* FakeGetBasic() { return &gBasic; }
 
 // ---- networking helpers
-bool portAccepts(int port) {
-    SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    sockaddr_in a{};
-    a.sin_family = AF_INET;
-    a.sin_port = htons(static_cast<u_short>(port));
-    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    const bool ok = connect(s, reinterpret_cast<sockaddr*>(&a), sizeof(a)) == 0;
-    closesocket(s);
-    return ok;
+// Ask Windows which TCP ports *this process* is listening on. Instant (no
+// connect attempts, which take ~2 s each on a closed local port) and blind to
+// other programs such as a running Premiere Pro.
+std::vector<int> ourListeningPorts() {
+    std::vector<int> ports;
+    DWORD size = 0;
+    GetExtendedTcpTable(nullptr, &size, FALSE, AF_INET, TCP_TABLE_OWNER_PID_LISTENER, 0);
+    std::vector<unsigned char> buf(size + 1024);
+    size = static_cast<DWORD>(buf.size());
+    if (GetExtendedTcpTable(buf.data(), &size, FALSE, AF_INET, TCP_TABLE_OWNER_PID_LISTENER, 0) != NO_ERROR) return ports;
+    const auto* t = reinterpret_cast<const MIB_TCPTABLE_OWNER_PID*>(buf.data());
+    for (DWORD i = 0; i < t->dwNumEntries; ++i)
+        if (t->table[i].dwOwningPid == GetCurrentProcessId())
+            ports.push_back(ntohs(static_cast<u_short>(t->table[i].dwLocalPort)));
+    return ports;
 }
 
-// Ports already taken by other programs (e.g. Premiere itself running an
-// older copy of the plug-in) are ignored: we only look for ports we opened.
-std::vector<int> gBusyBefore;
-bool busyBefore(int p) { for (int b : gBusyBefore) if (b == p) return true; return false; }
+int newPortListening() {
+    const auto p = ourListeningPorts();
+    return p.empty() ? 0 : p.front();
+}
 
-int newPortListening(int from, int count) {
-    for (int p = from; p < from + count; ++p)
-        if (!busyBefore(p) && portAccepts(p)) return p;
-    return 0;
+bool portStillOpen(int port) {
+    for (int p : ourListeningPorts()) if (p == port) return true;
+    return false;
 }
 
 } // namespace
@@ -98,9 +104,7 @@ int main(int argc, char** argv) {
     suites.piInterfaceVer = PR_PISUITES_VERSION;
     suites.utilFuncs = &util;
 
-    for (int p = 8765; p < 8775; ++p)
-        if (portAccepts(p)) gBusyBefore.push_back(p);
-    if (!gBusyBefore.empty()) std::printf("(ports already in use by other programs: %d...)\n", gBusyBefore.front());
+    setvbuf(stdout, nullptr, _IONBF, 0); // show progress even if killed
 
     HMODULE dll = LoadLibraryA(argv[1]);
     CHECK(dll != nullptr, "plug-in loads");
@@ -138,7 +142,7 @@ int main(int argc, char** argv) {
     CHECK(info.outDisplayName[0] == u'S', "display name set");
     CHECK(std::strlen(info.outIdentifier.mGUID) == 36, "plug-in GUID set");
 
-    CHECK(newPortListening(8765, 10) == 0, "no port opened by Startup alone");
+    CHECK(newPortListening() == 0, "no port opened by Startup alone");
 
     tmInstance inst{};
     CHECK(m.CreateInstance(&sp, &inst) == tmResult_Success, "CreateInstance");
@@ -148,7 +152,7 @@ int main(int argc, char** argv) {
 
     CHECK(m.ActivateDeactivate(&sp, &inst, PrActivationEvent_PlayerActivated, kPrFalse, kPrTrue) == tmResult_Success,
           "ActivateDeactivate(video on)");
-    const int port = newPortListening(8765, 10);
+    const int port = newPortListening();
     CHECK(port != 0, "server listening after the device is enabled");
 
     tmLabeledFrame lf{};
@@ -160,13 +164,13 @@ int main(int argc, char** argv) {
 
     m.ActivateDeactivate(&sp, &inst, PrActivationEvent_ApplicationLostFocus, kPrFalse, kPrFalse);
     CHECK(m.PushVideo(&sp, &inst, &pv) == tmResult_Success && gDisposeCount == 2, "inactive PushVideo still disposes");
-    CHECK(port == 0 || portAccepts(port), "server survives losing focus");
+    CHECK(port != 0 && portStillOpen(port), "server survives losing focus");
 
     m.DisposeInstance(&sp, &inst);
     const DWORD t0 = GetTickCount();
     CHECK(m.Shutdown(&sp) == tmResult_Success, "Shutdown");
     CHECK(GetTickCount() - t0 < 3000, "Shutdown is quick (no hang)");
-    CHECK(port == 0 || !portAccepts(port), "port closed after Shutdown");
+    CHECK(port != 0 && !portStillOpen(port), "port closed after Shutdown");
 
     entry(tmInterfaceVersion, kPrFalse, &suites, &m);
     FreeLibrary(dll);

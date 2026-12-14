@@ -4,6 +4,8 @@
 
 #include <windows.h>
 #include <shlobj.h>
+#include <bcrypt.h>
+#include <cctype>
 
 #include <cstdio>
 #include <cstdlib>
@@ -14,11 +16,37 @@ namespace s2p {
 
 struct PluginSettings {
     int port = 8765;
-    int maxWidth = 1280;
+    int maxWidth = 1920;
     int jpegQuality = 75;
     // Orientation is detected automatically. Set invert=1 only if the
     // picture on the phone is upside down anyway.
     bool invert = false;
+    // Secret part of the phone address (?k=...). Generated once and saved, so
+    // the address stays the same across Premiere restarts and can be
+    // bookmarked. May be replaced by your own password (letters, digits, - _ .).
+    std::string key;
+
+    static bool keyIsValid(const std::string& k) {
+        if (k.size() < 6 || k.size() > 64) return false;
+        for (char c : k)
+            if (!(isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_' || c == '.')) return false;
+        return true;
+    }
+
+    static std::string newRandomKey() {
+        // 6 characters, easy to read and type (no 0/o, 1/l/i). Guessing is
+        // throttled by the server (10 wrong keys per minute per device).
+        static const char alphabet[] = "abcdefghjkmnpqrstuvwxyz23456789";
+        constexpr unsigned n = sizeof(alphabet) - 1; // 31
+        std::string out;
+        while (out.size() < 6) {
+            unsigned char b;
+            if (BCryptGenRandom(nullptr, &b, 1, BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0) return {};
+            if (b >= 256 - 256 % n) continue; // reject to avoid modulo bias
+            out.push_back(alphabet[b % n]);
+        }
+        return out;
+    }
 
     static std::wstring folder() {
         wchar_t* appdata = nullptr;
@@ -33,7 +61,7 @@ struct PluginSettings {
 
     void load() {
         FILE* f = nullptr;
-        if (_wfopen_s(&f, path().c_str(), L"r") != 0 || !f) { save(); return; }
+        if (_wfopen_s(&f, path().c_str(), L"r") != 0 || !f) { key = newRandomKey(); save(); return; }
         char line[256];
         bool first = true;
         while (fgets(line, sizeof(line), f)) {
@@ -48,6 +76,14 @@ struct PluginSettings {
             if (!eq) continue;
             std::string key(p, eq);
             while (!key.empty() && (key.back() == ' ' || key.back() == '\t')) key.pop_back();
+            if (key == "key") {
+                std::string val(eq + 1);
+                while (!val.empty() && strchr(" \t\r\n", val.back())) val.pop_back();
+                size_t b = val.find_first_not_of(" \t");
+                val = b == std::string::npos ? std::string() : val.substr(b);
+                if (keyIsValid(val)) this->key = val;
+                continue;
+            }
             char* end = nullptr;
             const long v = strtol(eq + 1, &end, 10); // saturates instead of overflowing
             if (end == eq + 1) continue;
@@ -58,6 +94,7 @@ struct PluginSettings {
             else if (key == "invert") invert = v != 0;
         }
         fclose(f);
+        if (this->key.empty()) { this->key = newRandomKey(); save(); } // older file without a key
     }
 
     void save() const {
@@ -66,6 +103,9 @@ struct PluginSettings {
         if (_wfopen_s(&f, path().c_str(), L"w") != 0 || !f) return;
         fprintf(f, "; ScreenToPhone settings - restart Premiere Pro after editing\n");
         fprintf(f, "port = %d\nmaxWidth = %d\nquality = %d\ninvert = %d\n", port, maxWidth, jpegQuality, invert ? 1 : 0);
+        fprintf(f, "; Password in the phone address. Change it to your own (6-64 letters,\n"
+                   "; digits, - _ .) or delete the line to get a new random one.\n");
+        fprintf(f, "key = %s\n", key.c_str());
         fclose(f);
     }
 };
