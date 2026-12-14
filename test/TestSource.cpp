@@ -6,12 +6,17 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <string>
 #include <thread>
 #include <vector>
 
 int main(int argc, char** argv) {
     s2p::StreamConfig cfg;
-    if (argc > 1) cfg.port = static_cast<uint16_t>(std::atoi(argv[1]));
+    if (argc > 1) {
+        const int p = std::atoi(argv[1]);
+        if (p < 1 || p > 65535) { std::fprintf(stderr, "invalid port %s\n", argv[1]); return 1; }
+        cfg.port = static_cast<uint16_t>(p);
+    }
     const int seconds = argc > 2 ? std::atoi(argv[2]) : 0;
 
     s2p::StreamCore core(cfg);
@@ -20,8 +25,12 @@ int main(int argc, char** argv) {
         return 1;
     }
     std::printf("Streaming test pattern. Open on your phone:\n");
-    for (const auto& u : core.viewerUrls()) std::printf("  %s\n", u.c_str());
-    std::printf("  http://localhost:%u/ (this PC)\n", cfg.port);
+    const auto urls = core.viewerUrls();
+    for (const auto& u : urls) std::printf("  %s\n", u.c_str());
+    if (!urls.empty()) {
+        const std::string& u = urls.front();
+        std::printf("  http://localhost:%u%s (this PC)\n", core.port(), u.substr(u.find('/', 7)).c_str());
+    }
     std::fflush(stdout);
 
     const int W = 1920, H = 1080;

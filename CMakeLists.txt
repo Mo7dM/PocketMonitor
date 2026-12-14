@@ -33,7 +33,7 @@ target_include_directories(s2p_core
   PUBLIC  core/include
   PRIVATE core/src "${CMAKE_BINARY_DIR}/generated")
 target_compile_definitions(s2p_core PRIVATE UNICODE _UNICODE NOMINMAX)
-target_link_libraries(s2p_core PUBLIC ws2_32 iphlpapi windowscodecs ole32 oleaut32)
+target_link_libraries(s2p_core PUBLIC ws2_32 iphlpapi windowscodecs ole32 oleaut32 bcrypt)
 if(MSVC)
   target_compile_options(s2p_core PRIVATE /W4 /permissive-)
 endif()

@@ -48,27 +48,40 @@
   const statsEl = document.getElementById('stats');
   const wait = document.getElementById('wait');
 
-  let ws = null, retry = 500, decoding = false, pending = null;
+  let ws = null, retry = 500, reconnectTimer = null, decoding = false, pending = null;
   let frames = 0, bytes = 0, lastStat = performance.now(), lastW = 0, lastH = 0;
+  let lastImage = null; // ImageBitmap, or HTMLImageElement on browsers without createImageBitmap
 
   function setState(text, ok) { stateEl.textContent = text; dot.classList.toggle('on', ok); }
 
   function fit() {
-    const dpr = window.devicePixelRatio || 1;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2); // the stream is <= 1280 px wide anyway
     canvas.width = Math.round(innerWidth * dpr);
     canvas.height = Math.round(innerHeight * dpr);
-    if (lastBitmap) draw(lastBitmap);
+    if (lastImage) draw(lastImage);
   }
 
-  let lastBitmap = null;
-  function draw(bmp) {
+  function draw(img) {
+    const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
     const cw = canvas.width, ch = canvas.height;
-    const s = Math.min(cw / bmp.width, ch / bmp.height);
-    const w = bmp.width * s, h = bmp.height * s;
+    const s = Math.min(cw / iw, ch / ih);
+    const w = iw * s, h = ih * s;
     ctx.fillStyle = '#000';
     ctx.fillRect(0, 0, cw, ch);
     ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(bmp, (cw - w) / 2, (ch - h) / 2, w, h);
+    ctx.drawImage(img, (cw - w) / 2, (ch - h) / 2, w, h);
+  }
+
+  // createImageBitmap is missing on iOS < 15: fall back to an <img> + object URL.
+  function decode(blob) {
+    if (window.createImageBitmap) return createImageBitmap(blob);
+    return new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(blob);
+      const img = new Image();
+      img.onload = () => { URL.revokeObjectURL(url); resolve(img); };
+      img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('decode failed')); };
+      img.src = url;
+    });
   }
 
   // Decode only the newest frame; frames that arrive mid-decode replace each other.
@@ -76,34 +89,69 @@
     if (decoding) { pending = blob; return; }
     decoding = true;
     try {
-      const bmp = await createImageBitmap(blob);
-      if (lastBitmap) lastBitmap.close();
-      lastBitmap = bmp;
-      lastW = bmp.width; lastH = bmp.height;
-      draw(bmp);
+      const img = await decode(blob);
+      if (lastImage && lastImage.close) lastImage.close();
+      lastImage = img;
+      lastW = img.naturalWidth || img.width; lastH = img.naturalHeight || img.height;
+      draw(img);
       wait.style.display = 'none';
     } catch (e) { /* corrupt frame: skip */ }
     decoding = false;
     if (pending) { const p = pending; pending = null; show(p); }
   }
 
+  function scheduleReconnect() {
+    if (reconnectTimer) return; // never more than one pending reconnect
+    setState('reconnecting', false);
+    reconnectTimer = setTimeout(() => { reconnectTimer = null; connect(); }, retry);
+    retry = Math.min(retry * 2, 5000);
+  }
+
+  // A refused key gives a 403 on plain HTTP; tell the user instead of retrying forever.
+  async function checkKey() {
+    try {
+      const r = await fetch('/status' + location.search, { cache: 'no-store' });
+      if (r.status === 403) {
+        wait.style.display = 'flex';
+        wait.innerHTML = '';
+        wait.textContent = 'This link is missing its key or is out of date. ' +
+          'Open the full address from Premiere Pro: Preferences › Playback › ScreenToPhone › Setup.';
+        return false;
+      }
+    } catch (e) { /* PC unreachable: keep retrying */ }
+    return true;
+  }
+
   function connect() {
+    if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
     setState('connecting', false);
-    ws = new WebSocket(`ws://${location.host}/ws`);
-    ws.binaryType = 'blob';
-    ws.onopen = () => { retry = 500; setState('live', true); };
-    ws.onmessage = (ev) => {
+    const sock = new WebSocket(`ws://${location.host}/ws${location.search}`);
+    ws = sock;
+    sock.binaryType = 'blob';
+    let opened = false;
+    sock.onopen = () => { opened = true; retry = 500; setState('live', true); };
+    sock.onmessage = (ev) => {
       if (typeof ev.data === 'string') return;
       frames++; bytes += ev.data.size;
       show(ev.data);
     };
-    ws.onclose = () => {
-      setState('reconnecting', false);
-      setTimeout(connect, retry);
-      retry = Math.min(retry * 2, 5000);
+    sock.onclose = async () => {
+      if (ws !== sock) return; // a newer socket replaced this one
+      ws = null;
+      if (!opened && !(await checkKey())) { setState('wrong link', false); return; }
+      scheduleReconnect();
     };
-    ws.onerror = () => ws.close();
+    sock.onerror = () => sock.close();
   }
+
+  // Phones freeze background tabs; reconnect straight away when we come back.
+  function resume() {
+    if (document.hidden) return;
+    wakeLock();
+    if (!ws) { clearTimeout(reconnectTimer); reconnectTimer = null; retry = 500; connect(); }
+  }
+  document.addEventListener('visibilitychange', resume);
+  addEventListener('online', resume);
 
   setInterval(() => {
     const now = performance.now(), dt = (now - lastStat) / 1000;
@@ -123,7 +171,10 @@
     if (e.target.id === 'fs') return;
     if (hud.classList.contains('hidden')) poke(); else hud.classList.add('hidden');
   });
-  document.getElementById('fs').addEventListener('click', () => {
+  const fsBtn = document.getElementById('fs');
+  const el0 = document.documentElement;
+  if (!el0.requestFullscreen && !el0.webkitRequestFullscreen) fsBtn.style.display = 'none'; // iPhone: use Add to Home Screen
+  fsBtn.addEventListener('click', () => {
     const el = document.documentElement;
     if (document.fullscreenElement) document.exitFullscreen();
     else if (el.requestFullscreen) el.requestFullscreen().catch(() => {});
@@ -135,7 +186,6 @@
   async function wakeLock() {
     try { if ('wakeLock' in navigator) await navigator.wakeLock.request('screen'); } catch (e) {}
   }
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) wakeLock(); });
 
   addEventListener('resize', fit);
   fit();

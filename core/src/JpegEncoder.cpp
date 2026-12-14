@@ -5,6 +5,7 @@
 #include <wincodec.h>
 
 #include <algorithm>
+#include <cstdio>
 #include <cstring>
 
 namespace s2p::detail {
@@ -86,7 +87,7 @@ bool JpegEncoder::encode(const uint8_t* src, int width, int height, int srcStrid
         dh = std::max(1, static_cast<int>(static_cast<int64_t>(height) * maxWidth / width));
     }
     dw &= ~1; dh &= ~1; // even dimensions keep chroma subsampling clean
-    if (dw <= 0 || dh <= 0) return false;
+    if (dw <= 0 || dh <= 0) { lastError = "frame too small to encode"; return false; }
 
     scaled_.resize(static_cast<size_t>(dw) * dh * 3);
     scaleToBgr24(src, width, height, srcStride, scaled_.data(), dw, dh);

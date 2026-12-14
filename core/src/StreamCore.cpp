@@ -3,17 +3,19 @@
 #include "JpegEncoder.h"
 #include "Sha1Base64.h"
 
-
-
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <iphlpapi.h>
+#include <bcrypt.h>
 
 #include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <chrono>
 #include <condition_variable>
+#include <cstdio>
 #include <cstring>
+#include <future>
 #include <mutex>
 #include <sstream>
 #include <thread>
@@ -26,11 +28,19 @@ namespace {
 namespace s2p {
 
 using namespace std::chrono_literals;
+using Clock = std::chrono::steady_clock;
 
 namespace {
 
+constexpr int kMaxFrameDim = 16384;
+constexpr size_t kMaxRequestHead = 16 * 1024;
+constexpr size_t kMaxClientBuffer = 64 * 1024;
+constexpr auto kRequestDeadline = 10s;
+constexpr auto kPingInterval = 10s;
+constexpr auto kClientIdleLimit = 35s;   // no data/pong from the phone for this long = gone
+
 std::string toLower(std::string s) {
-    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(tolower(c)); });
+    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     return s;
 }
 
@@ -39,6 +49,48 @@ std::string trim(const std::string& s) {
     if (b == std::string::npos) return {};
     const auto e = s.find_last_not_of(" \t\r\n");
     return s.substr(b, e - b + 1);
+}
+
+bool constantTimeEquals(const std::string& a, const std::string& b) {
+    if (a.size() != b.size()) return false;
+    unsigned char diff = 0;
+    for (size_t i = 0; i < a.size(); ++i) diff |= static_cast<unsigned char>(a[i] ^ b[i]);
+    return diff == 0;
+}
+
+std::string randomHex(size_t bytes) {
+    std::vector<unsigned char> buf(bytes);
+    if (BCryptGenRandom(nullptr, buf.data(), static_cast<ULONG>(buf.size()), BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0)
+        return {};
+    static const char* hex = "0123456789abcdef";
+    std::string out;
+    for (unsigned char c : buf) { out.push_back(hex[c >> 4]); out.push_back(hex[c & 15]); }
+    return out;
+}
+
+// Host header must name this machine by IP literal or localhost. A DNS name
+// here means the page was reached through someone else's domain (rebinding).
+bool hostIsAllowed(const std::string& hostHeader) {
+    std::string h = toLower(hostHeader);
+    if (h.empty()) return false;
+    if (h.front() == '[') return false; // we only listen on IPv4
+    if (const auto colon = h.rfind(':'); colon != std::string::npos) h.resize(colon);
+    if (h == "localhost") return true;
+    in_addr a{};
+    return inet_pton(AF_INET, h.c_str(), &a) == 1;
+}
+
+std::string queryParam(const std::string& query, const std::string& name) {
+    size_t pos = 0;
+    while (pos <= query.size()) {
+        const size_t amp = query.find('&', pos);
+        const std::string part = query.substr(pos, amp == std::string::npos ? std::string::npos : amp - pos);
+        const size_t eq = part.find('=');
+        if (eq != std::string::npos && part.compare(0, eq, name) == 0) return part.substr(eq + 1);
+        if (amp == std::string::npos) break;
+        pos = amp + 1;
+    }
+    return {};
 }
 
 bool sendAll(SOCKET s, const void* data, size_t len) {
@@ -59,10 +111,16 @@ bool sendHttp(SOCKET s, const char* status, const char* contentType, const void*
       << "Content-Type: " << contentType << "\r\n"
       << "Content-Length: " << len << "\r\n"
       << "Cache-Control: no-store\r\n"
+      << "X-Content-Type-Options: nosniff\r\n"
+      << "Referrer-Policy: no-referrer\r\n"
       << "Connection: close\r\n"
       << extraHeaders << "\r\n";
     const std::string hs = h.str();
     return sendAll(s, hs.data(), hs.size()) && (len == 0 || sendAll(s, body, len));
+}
+
+bool sendText(SOCKET s, const char* status, const char* text) {
+    return sendHttp(s, status, "text/plain; charset=utf-8", text, strlen(text));
 }
 
 // Server -> client WebSocket frame (never masked).
@@ -89,6 +147,8 @@ struct StreamCore::Impl {
     StreamConfig cfg;
     std::atomic<bool> running{false};
     SOCKET listenSock = INVALID_SOCKET;
+    std::atomic<uint16_t> actualPort{0};
+    std::string key; // written only in start() before threads exist
     bool wsaStarted = false;
     std::thread acceptThread;
     std::thread encodeThread;
@@ -99,6 +159,7 @@ struct StreamCore::Impl {
     std::vector<uint8_t> rawBuf;
     int rawW = 0, rawH = 0;
     bool rawPending = false;
+    std::atomic<bool> snapshotWanted{false};
 
     // Latest encoded JPEG, shared by all clients.
     std::mutex outMu;
@@ -106,6 +167,8 @@ struct StreamCore::Impl {
     std::shared_ptr<const std::vector<uint8_t>> jpeg;
     uint64_t seq = 0;
 
+    // Connection threads. The socket is owned here (closed only after the
+    // thread is joined), so a handle can never be closed twice or reused.
     struct Client {
         std::thread thread;
         SOCKET sock = INVALID_SOCKET;
@@ -113,6 +176,7 @@ struct StreamCore::Impl {
     };
     std::mutex clientsMu;
     std::vector<Client> clients;
+    std::atomic<int> connections{0};
     std::atomic<int> wsClients{0};
 
     mutable std::mutex errMu;
@@ -123,17 +187,27 @@ struct StreamCore::Impl {
         lastError = e;
     }
 
+    bool wantEncode() const { return wsClients.load() > 0 || snapshotWanted.load(); }
+
     // ---------------------------------------------------------------- encoder
-    void encodeLoop() {
+    void encodeLoop(std::promise<bool>& ready) {
         detail::JpegEncoder enc;
-        if (!enc.ok()) { setError(enc.lastError); return; }
+        if (!enc.ok()) {
+            setError(enc.lastError.empty() ? "JPEG encoder unavailable" : enc.lastError);
+            ready.set_value(false);
+            return;
+        }
+        ready.set_value(true); // `ready` must not be touched after this
+
         std::vector<uint8_t> work;
         int w = 0, h = 0;
         for (;;) {
             {
                 std::unique_lock<std::mutex> lk(rawMu);
-                rawCv.wait(lk, [&] { return rawPending || !running; });
+                // The timeout is only a safety net; every state change notifies.
+                rawCv.wait_for(lk, 250ms, [&] { return !running || (rawPending && wantEncode()); });
                 if (!running) return;
+                if (!(rawPending && wantEncode())) continue;
                 work.swap(rawBuf);
                 w = rawW; h = rawH;
                 rawPending = false;
@@ -148,34 +222,56 @@ struct StreamCore::Impl {
                 jpeg = std::move(out);
                 ++seq;
             }
+            snapshotWanted = false;
             outCv.notify_all();
         }
     }
 
     // ----------------------------------------------------------------- server
     void acceptLoop() {
+        const SOCKET ls = listenSock; // never changes while this thread runs
         while (running) {
-            sockaddr_in addr{};
-            int alen = sizeof(addr);
-            SOCKET c = accept(listenSock, reinterpret_cast<sockaddr*>(&addr), &alen);
-            if (c == INVALID_SOCKET) {
-                if (!running) break;
-                std::this_thread::sleep_for(10ms);
+            fd_set rd;
+            FD_ZERO(&rd);
+            FD_SET(ls, &rd);
+            timeval tv{0, 250 * 1000};
+            const int r = select(0, &rd, nullptr, nullptr, &tv);
+            {
+                std::lock_guard<std::mutex> lk(clientsMu);
+                reapClientsLocked();
+            }
+            if (r <= 0 || !running) continue;
+
+            SOCKET c = accept(ls, nullptr, nullptr);
+            if (c == INVALID_SOCKET) continue;
+
+            DWORD sendTimeoutMs = 3000;
+            setsockopt(c, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&sendTimeoutMs), sizeof(sendTimeoutMs));
+            if (connections.load() >= cfg.maxConnections) {
+                sendText(c, "503 Service Unavailable", "Too many connections");
+                closesocket(c);
                 continue;
             }
-            BOOL nodelay = TRUE;
-            setsockopt(c, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&nodelay), sizeof(nodelay));
+            BOOL on = TRUE;
+            setsockopt(c, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&on), sizeof(on));
+            setsockopt(c, SOL_SOCKET, SO_KEEPALIVE, reinterpret_cast<const char*>(&on), sizeof(on));
 
             std::lock_guard<std::mutex> lk(clientsMu);
-            reapClientsLocked();
             Client cl;
             cl.sock = c;
             auto done = cl.done;
-            cl.thread = std::thread([this, c, done] {
-                handleConnection(c);
+            ++connections;
+            try {
+                cl.thread = std::thread([this, c, done] {
+                    handleConnection(c);
+                    --connections;
+                    done->store(true);
+                });
+            } catch (...) { // out of threads: refuse this one, keep the host alive
+                --connections;
                 closesocket(c);
-                done->store(true);
-            });
+                continue;
+            }
             clients.push_back(std::move(cl));
         }
     }
@@ -184,6 +280,7 @@ struct StreamCore::Impl {
         for (auto it = clients.begin(); it != clients.end();) {
             if (it->done->load()) {
                 if (it->thread.joinable()) it->thread.join();
+                closesocket(it->sock);
                 it = clients.erase(it);
             } else {
                 ++it;
@@ -192,44 +289,70 @@ struct StreamCore::Impl {
     }
 
     void handleConnection(SOCKET s) {
-        DWORD timeoutMs = 5000;
-        setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeoutMs), sizeof(timeoutMs));
-        setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&timeoutMs), sizeof(timeoutMs));
+        DWORD recvTimeoutMs = 2000;
+        setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&recvTimeoutMs), sizeof(recvTimeoutMs));
 
+        // Read the request head with an overall deadline (slow senders can't hold a thread).
         std::string req;
+        const auto deadline = Clock::now() + kRequestDeadline;
         char buf[2048];
         while (req.find("\r\n\r\n") == std::string::npos) {
+            if (Clock::now() > deadline || req.size() > kMaxRequestHead) return;
             const int n = recv(s, buf, sizeof(buf), 0);
-            if (n <= 0 || req.size() > 16384) return;
+            if (n <= 0) {
+                if (n < 0 && WSAGetLastError() == WSAETIMEDOUT) continue;
+                return;
+            }
             req.append(buf, static_cast<size_t>(n));
         }
 
         std::istringstream in(req.substr(0, req.find("\r\n\r\n")));
-        std::string line, method, path;
+        std::string line, method, target;
         std::getline(in, line);
-        { std::istringstream rl(line); rl >> method >> path; }
-        std::string upgrade, wsKey;
+        { std::istringstream rl(line); rl >> method >> target; }
+        std::string host, origin, upgrade, wsKey, wsVersion;
         while (std::getline(in, line)) {
             const auto colon = line.find(':');
             if (colon == std::string::npos) continue;
-            const std::string key = toLower(trim(line.substr(0, colon)));
+            const std::string name = toLower(trim(line.substr(0, colon)));
             const std::string val = trim(line.substr(colon + 1));
-            if (key == "upgrade") upgrade = toLower(val);
-            else if (key == "sec-websocket-key") wsKey = val;
+            if (name == "host") host = val;
+            else if (name == "origin") origin = val;
+            else if (name == "upgrade") upgrade = toLower(val);
+            else if (name == "sec-websocket-key") wsKey = val;
+            else if (name == "sec-websocket-version") wsVersion = val;
         }
-        if (const auto q = path.find('?'); q != std::string::npos) path.resize(q);
+        std::string path = target, query;
+        if (const auto q = target.find('?'); q != std::string::npos) {
+            path = target.substr(0, q);
+            query = target.substr(q + 1);
+        }
 
-        if (method != "GET") {
-            sendHttp(s, "405 Method Not Allowed", "text/plain", "", 0);
-        } else if (path == "/ws" && upgrade == "websocket" && !wsKey.empty()) {
+        if (method != "GET") { sendText(s, "405 Method Not Allowed", "GET only"); return; }
+        if (!hostIsAllowed(host)) { sendText(s, "403 Forbidden", "Open this page by IP address."); return; }
+        if (path == "/favicon.ico") { sendText(s, "404 Not Found", ""); return; }
+        if (cfg.requireKey && !constantTimeEquals(queryParam(query, "k"), key)) {
+            sendText(s, "403 Forbidden",
+                     "Missing or wrong key.\nOpen the full address shown in Premiere Pro: "
+                     "Preferences > Playback > ScreenToPhone > Setup.");
+            return;
+        }
+
+        if (path == "/ws") {
+            if (upgrade != "websocket" || wsKey.empty() || wsVersion != "13") {
+                sendText(s, "400 Bad Request", "WebSocket upgrade expected");
+                return;
+            }
+            // Browsers always send Origin; it must be this same page.
+            if (!origin.empty() && toLower(origin) != "http://" + toLower(host)) {
+                sendText(s, "403 Forbidden", "Cross-origin WebSocket refused");
+                return;
+            }
             serveWebSocket(s, wsKey);
         } else if (path == "/" || path == "/index.html") {
             sendHttp(s, "200 OK", "text/html; charset=utf-8", kViewerHtml, sizeof(kViewerHtml));
         } else if (path == "/snapshot.jpg") {
-            std::shared_ptr<const std::vector<uint8_t>> j;
-            { std::lock_guard<std::mutex> lk(outMu); j = jpeg; }
-            if (j) sendHttp(s, "200 OK", "image/jpeg", j->data(), j->size());
-            else sendHttp(s, "503 Service Unavailable", "text/plain", "no frame yet", 12);
+            serveSnapshot(s);
         } else if (path == "/status") {
             std::ostringstream js;
             { std::lock_guard<std::mutex> lk(outMu); js << "{\"frames\":" << seq; }
@@ -237,23 +360,43 @@ struct StreamCore::Impl {
             const std::string b = js.str();
             sendHttp(s, "200 OK", "application/json", b.data(), b.size());
         } else {
-            sendHttp(s, "404 Not Found", "text/plain", "not found", 9);
+            sendText(s, "404 Not Found", "not found");
         }
     }
 
-    void serveWebSocket(SOCKET s, const std::string& key) {
+    void serveSnapshot(SOCKET s) {
+        bool pending;
+        { std::lock_guard<std::mutex> lk(rawMu); pending = rawPending; }
+        std::shared_ptr<const std::vector<uint8_t>> j;
+        {
+            std::unique_lock<std::mutex> lk(outMu);
+            if (pending) { // a newer frame is waiting: have it encoded first
+                const uint64_t before = seq;
+                snapshotWanted = true;
+                rawCv.notify_all();
+                outCv.wait_for(lk, 1s, [&] { return seq != before || !running; });
+            }
+            j = jpeg;
+        }
+        if (j) sendHttp(s, "200 OK", "image/jpeg", j->data(), j->size());
+        else sendText(s, "503 Service Unavailable", "no frame yet");
+    }
+
+    void serveWebSocket(SOCKET s, const std::string& wsKeyHeader) {
         const std::string resp =
             "HTTP/1.1 101 Switching Protocols\r\n"
             "Upgrade: websocket\r\n"
             "Connection: Upgrade\r\n"
-            "Sec-WebSocket-Accept: " + detail::websocketAccept(key) + "\r\n\r\n";
+            "Sec-WebSocket-Accept: " + detail::websocketAccept(wsKeyHeader) + "\r\n\r\n";
         if (!sendAll(s, resp.data(), resp.size())) return;
 
         ++wsClients;
+        rawCv.notify_all(); // a frame may be waiting for its first viewer
         uint64_t lastSent = 0;
         std::vector<uint8_t> inBuf;
-        bool open = true;
-        while (open && running) {
+        auto lastHeard = Clock::now();
+        auto lastPing = Clock::now();
+        while (running) {
             std::shared_ptr<const std::vector<uint8_t>> frame;
             {
                 std::unique_lock<std::mutex> lk(outMu);
@@ -262,15 +405,23 @@ struct StreamCore::Impl {
             }
             // Only the newest frame is ever sent: a slow phone simply skips frames.
             if (frame && !sendWsFrame(s, 0x2, frame->data(), frame->size())) break;
+            if (!pollIncoming(s, inBuf, lastHeard)) break;
 
-            open = pollIncoming(s, inBuf);
+            // Browsers answer pings automatically; silence means the phone is gone
+            // (Wi-Fi dropped, screen locked) even while Premiere is paused.
+            const auto now = Clock::now();
+            if (now - lastPing > kPingInterval) {
+                if (!sendWsFrame(s, 0x9, nullptr, 0)) break;
+                lastPing = now;
+            }
+            if (now - lastHeard > kClientIdleLimit) break;
         }
         --wsClients;
     }
 
-    // Handle client->server frames (close/ping). Returns false when the connection should end.
-    bool pollIncoming(SOCKET s, std::vector<uint8_t>& inBuf) {
-        for (;;) {
+    // Read and handle client->server frames. Returns false when the connection should end.
+    bool pollIncoming(SOCKET s, std::vector<uint8_t>& inBuf, Clock::time_point& lastHeard) {
+        for (int reads = 0; reads < 16; ++reads) {
             fd_set rd;
             FD_ZERO(&rd);
             FD_SET(s, &rd);
@@ -279,9 +430,15 @@ struct StreamCore::Impl {
             char buf[4096];
             const int n = recv(s, buf, sizeof(buf), 0);
             if (n <= 0) return false;
+            lastHeard = Clock::now();
             inBuf.insert(inBuf.end(), buf, buf + n);
+            if (!parseFrames(s, inBuf)) return false;
+            if (inBuf.size() > kMaxClientBuffer) return false; // flooding client
         }
-        // Parse complete frames.
+        return true;
+    }
+
+    bool parseFrames(SOCKET s, std::vector<uint8_t>& inBuf) {
         for (;;) {
             if (inBuf.size() < 2) return true;
             const uint8_t op = inBuf[0] & 0x0F;
@@ -298,7 +455,7 @@ struct StreamCore::Impl {
                 for (int i = 0; i < 8; ++i) len = (len << 8) | inBuf[2 + i];
                 pos = 10;
             }
-            if (len > (1u << 20)) return false; // we never expect big client messages
+            if (len > kMaxClientBuffer) return false; // we never expect big client messages
             const size_t maskPos = pos;
             if (masked) pos += 4;
             if (inBuf.size() < pos + len) return true;
@@ -308,9 +465,12 @@ struct StreamCore::Impl {
                 for (size_t i = 0; i < payload.size(); ++i) payload[i] ^= inBuf[maskPos + (i & 3)];
             inBuf.erase(inBuf.begin(), inBuf.begin() + static_cast<ptrdiff_t>(pos + len));
 
-            if (op == 0x8) { sendWsFrame(s, 0x8, payload.data(), std::min<size_t>(payload.size(), 2)); return false; }
+            if (op == 0x8) { // close: echo the status code (if any) and end
+                sendWsFrame(s, 0x8, payload.data(), payload.size() >= 2 ? 2 : 0);
+                return false;
+            }
             if (op == 0x9) sendWsFrame(s, 0xA, payload.data(), payload.size());
-            // text/binary/pong from the client are ignored for now
+            // text/binary/pong from the client are ignored
         }
     }
 };
@@ -322,57 +482,99 @@ StreamCore::~StreamCore() { stop(); }
 bool StreamCore::start() {
     Impl& m = *impl_;
     if (m.running) return true;
+    m.setError("");
 
     WSADATA wsa;
     if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) { m.setError("WSAStartup failed"); return false; }
     m.wsaStarted = true;
 
-    m.listenSock = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    if (m.listenSock == INVALID_SOCKET) { m.setError("socket() failed"); stop(); return false; }
-    BOOL excl = TRUE; // don't let another process steal the port
-    setsockopt(m.listenSock, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<const char*>(&excl), sizeof(excl));
+    m.key = randomHex(16);
+    if (m.cfg.requireKey && m.key.empty()) { m.setError("could not generate a random key"); stop(); return false; }
+    {
+        std::lock_guard<std::mutex> lk(m.rawMu);
+        m.rawPending = false;
+        m.rawBuf.clear();
+    }
+    {
+        std::lock_guard<std::mutex> lk(m.outMu);
+        m.jpeg.reset(); // never serve a frame from a previous session
+    }
 
-    sockaddr_in addr{};
-    addr.sin_family = AF_INET;
-    addr.sin_addr.s_addr = htonl(INADDR_ANY);
-    addr.sin_port = htons(m.cfg.port);
-    if (bind(m.listenSock, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == SOCKET_ERROR ||
-        listen(m.listenSock, SOMAXCONN) == SOCKET_ERROR) {
-        m.setError("could not listen on port " + std::to_string(m.cfg.port) +
-                   " (WSA error " + std::to_string(WSAGetLastError()) + ")");
+    // First free port in [port, port + portAttempts).
+    int lastErr = 0;
+    for (int i = 0; i < std::max(1, m.cfg.portAttempts); ++i) {
+        const int p = m.cfg.port + i;
+        if (p > 65535) break;
+        SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+        if (s == INVALID_SOCKET) { lastErr = WSAGetLastError(); break; }
+        BOOL excl = TRUE; // don't let another process share the port
+        setsockopt(s, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<const char*>(&excl), sizeof(excl));
+        sockaddr_in addr{};
+        addr.sin_family = AF_INET;
+        addr.sin_addr.s_addr = htonl(INADDR_ANY);
+        addr.sin_port = htons(static_cast<u_short>(p));
+        if (bind(s, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0 && listen(s, SOMAXCONN) == 0) {
+            m.listenSock = s;
+            m.actualPort = static_cast<uint16_t>(p);
+            break;
+        }
+        lastErr = WSAGetLastError();
+        closesocket(s);
+    }
+    if (m.listenSock == INVALID_SOCKET) {
+        m.setError("no free port from " + std::to_string(m.cfg.port) + " (WSA error " + std::to_string(lastErr) + ")");
         stop();
         return false;
     }
 
     m.running = true;
-    m.encodeThread = std::thread([&m] { m.encodeLoop(); });
+    std::promise<bool> ready;
+    auto readyFuture = ready.get_future();
+    m.encodeThread = std::thread([&m, &ready] { m.encodeLoop(ready); });
+    if (!readyFuture.get()) {
+        const std::string err = m.lastError;
+        stop();
+        m.setError(err);
+        return false;
+    }
     m.acceptThread = std::thread([&m] { m.acceptLoop(); });
     return true;
 }
 
 void StreamCore::stop() {
     Impl& m = *impl_;
-    m.running = false;
+    {
+        // Flip the flag under both locks so no waiter can miss the wakeup.
+        std::scoped_lock lk(m.rawMu, m.outMu);
+        m.running = false;
+    }
     m.rawCv.notify_all();
     m.outCv.notify_all();
-    if (m.listenSock != INVALID_SOCKET) { closesocket(m.listenSock); m.listenSock = INVALID_SOCKET; }
     if (m.acceptThread.joinable()) m.acceptThread.join();
+    if (m.listenSock != INVALID_SOCKET) { closesocket(m.listenSock); m.listenSock = INVALID_SOCKET; }
     if (m.encodeThread.joinable()) m.encodeThread.join();
     {
         std::lock_guard<std::mutex> lk(m.clientsMu);
         for (auto& c : m.clients) shutdown(c.sock, SD_BOTH); // unblock recv/send
-        for (auto& c : m.clients) if (c.thread.joinable()) c.thread.join();
+        for (auto& c : m.clients) {
+            if (c.thread.joinable()) c.thread.join();
+            closesocket(c.sock);
+        }
         m.clients.clear();
     }
+    m.actualPort = 0;
     if (m.wsaStarted) { WSACleanup(); m.wsaStarted = false; }
 }
 
 bool StreamCore::running() const { return impl_->running; }
 
-void StreamCore::submitFrameBGRA(const uint8_t* pixels, int width, int height, int rowBytes, bool flipVertical) {
+bool StreamCore::submitFrameBGRA(const uint8_t* pixels, int width, int height, int rowBytes, bool flipVertical) {
     Impl& m = *impl_;
-    if (!m.running || !pixels || width <= 0 || height <= 0) return;
+    if (!m.running || !pixels) return false;
+    if (width <= 0 || height <= 0 || width > kMaxFrameDim || height > kMaxFrameDim) return false;
     const size_t dstStride = static_cast<size_t>(width) * 4;
+    const int64_t absStride = rowBytes < 0 ? -static_cast<int64_t>(rowBytes) : rowBytes;
+    if (absStride < static_cast<int64_t>(dstStride)) return false; // would read past each row
     {
         std::lock_guard<std::mutex> lk(m.rawMu);
         m.rawBuf.resize(dstStride * static_cast<size_t>(height));
@@ -386,9 +588,14 @@ void StreamCore::submitFrameBGRA(const uint8_t* pixels, int width, int height, i
         m.rawPending = true;
     }
     m.rawCv.notify_one();
+    return true;
 }
 
 std::vector<std::string> StreamCore::viewerUrls() const {
+    const uint16_t port = impl_->actualPort;
+    if (port == 0) return {};
+    const std::string suffix = impl_->cfg.requireKey ? "/?k=" + impl_->key : "/";
+
     std::vector<std::pair<int, std::string>> found; // (priority, url)
     ULONG size = 16 * 1024;
     std::vector<uint8_t> buf(size);
@@ -415,7 +622,7 @@ std::vector<std::string> StreamCore::viewerUrls() const {
                 const uint32_t h = ntohl(sin->sin_addr.s_addr);
                 const bool privateLan = (h >> 24) == 10 || (h >> 20) == 0xAC1 || (h >> 16) == 0xC0A8;
                 const int prio = (hasGateway ? 0 : 4) + (privateLan ? 0 : 2) + (physical ? 0 : 1);
-                found.emplace_back(prio, "http://" + std::string(ip) + ":" + std::to_string(impl_->cfg.port) + "/");
+                found.emplace_back(prio, "http://" + std::string(ip) + ":" + std::to_string(port) + suffix);
             }
         }
     }
@@ -424,6 +631,8 @@ std::vector<std::string> StreamCore::viewerUrls() const {
     for (auto& f : found) urls.push_back(f.second);
     return urls;
 }
+
+uint16_t StreamCore::port() const { return impl_->actualPort; }
 
 int StreamCore::clientCount() const { return impl_->wsClients.load(); }
 
