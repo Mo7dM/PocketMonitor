@@ -15,9 +15,9 @@ struct PluginSettings {
     int port = 8765;
     int maxWidth = 1280;
     int jpegQuality = 75;
-    // Premiere's 8-bit BGRA frames are stored bottom row first. If the picture
-    // on the phone is upside down, set flip=0 in the ini.
-    bool flip = true;
+    // Orientation is detected automatically. Set invert=1 only if the
+    // picture on the phone is upside down anyway.
+    bool invert = false;
 
     static std::wstring folder() {
         wchar_t* appdata = nullptr;
@@ -42,7 +42,7 @@ struct PluginSettings {
             if (k == "port" && value > 0 && value < 65536) port = value;
             else if (k == "maxWidth" && value >= 320) maxWidth = value;
             else if (k == "quality" && value >= 1 && value <= 100) jpegQuality = value;
-            else if (k == "flip") flip = value != 0;
+            else if (k == "invert") invert = value != 0;
         }
         fclose(f);
     }
@@ -52,7 +52,7 @@ struct PluginSettings {
         FILE* f = nullptr;
         if (_wfopen_s(&f, path().c_str(), L"w") != 0 || !f) return;
         fprintf(f, "; ScreenToPhone settings - restart Premiere Pro after editing\n");
-        fprintf(f, "port = %d\nmaxWidth = %d\nquality = %d\nflip = %d\n", port, maxWidth, jpegQuality, flip ? 1 : 0);
+        fprintf(f, "port = %d\nmaxWidth = %d\nquality = %d\ninvert = %d\n", port, maxWidth, jpegQuality, invert ? 1 : 0);
         fclose(f);
     }
 };

@@ -41,7 +41,7 @@ Open the printed `http://192.168.x.x:8765/` address on your phone. The phone mus
 2. In Premiere: **Preferences → Playback → Video Device**, tick **ScreenToPhone (Wi‑Fi monitor)**. The **Setup** button shows the phone URL and copies it to the clipboard.
 3. Open the URL on your phone, then play or scrub the timeline.
 
-Settings are in `%APPDATA%\ScreenToPhone\settings.ini`: `port`, `maxWidth`, `quality`, and `flip` (set `flip = 0` if the picture is upside down). Restart Premiere after editing them.
+Settings are in `%APPDATA%\ScreenToPhone\settings.ini`: `port`, `maxWidth`, `quality`, and `invert` (orientation is detected automatically; set `invert = 1` only if the picture is still upside down). Restart Premiere after editing them.
 
 ## Endpoints
 
@@ -53,7 +53,8 @@ Settings are in `%APPDATA%\ScreenToPhone\settings.ini`: `port`, `maxWidth`, `qua
 ## Roadmap
 
 - [x] JPEG over WebSocket (first version)
-- [ ] Verify the plugin against the SDK headers (lines marked `SDK-CHECK`)
+- [x] Verify the plugin against the SDK 27.0 headers and Transmitter sample
+- [ ] First run inside Premiere
 - [ ] QR code in the setup dialog
 - [ ] Audio
 - [ ] Hardware H.264 over WebRTC for lower bandwidth and latency

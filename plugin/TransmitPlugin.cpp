@@ -5,12 +5,11 @@
 // them to phones on the local network. Select it in
 // Preferences > Playback > Video Device.
 //
-// Written against the Transmit API as documented in the Premiere Pro C++ SDK
-// (PrSDKTransmit.h). Anything marked "SDK-CHECK" should be compared with the
-// SDK's own Transmitter sample the first time this is compiled.
+// Structure follows the Transmitter sample in the Premiere Pro C++ SDK 27.0.
 
 #include "PrSDKTransmit.h"
 #include "PrSDKPPixSuite.h"
+#include "PrSDKImageProcessingSuite.h"
 #include "SPBasic.h"
 
 #include "Settings.h"
@@ -25,9 +24,8 @@
 namespace {
 
 // Fixed identity so Premiere remembers the user's selection across launches.
-// {6C1E2A57-3B0D-4F7E-9A51-53325050484E}
-const unsigned char kPluginGuid[16] = {0x6C, 0x1E, 0x2A, 0x57, 0x3B, 0x0D, 0x4F, 0x7E,
-                                       0x9A, 0x51, 0x53, 0x32, 0x50, 0x50, 0x48, 0x4E};
+// prPluginID holds the GUID as text (char mGUID[37]).
+const char kPluginGuid[] = "6C1E2A57-3B0D-4F7E-9A51-53325050484E";
 const char16_t kDisplayName[] = u"ScreenToPhone (Wi-Fi monitor)";
 
 struct PluginState {
@@ -36,6 +34,9 @@ struct PluginState {
     SPBasicSuite* basic = nullptr;
     PrSDKPPixSuite* ppix = nullptr;
     bool videoActive = false;
+    // True when BGRA_4444_8u frames are stored bottom row first. The SDK says
+    // this is the case today but may change, so we ask the host at startup.
+    bool bottomUp = true;
 };
 
 PluginState* stateOf(const tmStdParms* p) { return static_cast<PluginState*>(p->ioPrivatePluginData); }
@@ -46,11 +47,21 @@ tmResult Startup(tmStdParms* ioStdParms, tmPluginInfo* outInfo) {
     auto* st = new PluginState();
     st->settings.load();
 
-    // SDK-CHECK: SPBasic is reached through utilFuncs in every SDK sample.
+    // Same suite acquisition as the SDK Transmitter sample.
     st->basic = ioStdParms->piSuites->utilFuncs->getSPBasicSuite();
     if (st->basic) {
         st->basic->AcquireSuite(kPrSDKPPixSuite, kPrSDKPPixSuiteVersion,
-                                reinterpret_cast<const void**>(&st->ppix));
+                                const_cast<const void**>(reinterpret_cast<void**>(&st->ppix)));
+
+        PrSDKImageProcessingSuite* ips = nullptr;
+        if (st->basic->AcquireSuite(kPrSDKImageProcessingSuite, kPrSDKImageProcessingSuiteVersion,
+                                    const_cast<const void**>(reinterpret_cast<void**>(&ips))) == kSPNoError &&
+            ips) {
+            prBool topLeft = kPrFalse;
+            if (ips->FormatIsOriginTopLeft(PrPixelFormat_BGRA_4444_8u, &topLeft) == suiteError_NoError)
+                st->bottomUp = topLeft == kPrFalse;
+            st->basic->ReleaseSuite(kPrSDKImageProcessingSuite, kPrSDKImageProcessingSuiteVersion);
+        }
     }
 
     s2p::StreamConfig cfg;
@@ -66,8 +77,8 @@ tmResult Startup(tmStdParms* ioStdParms, tmPluginInfo* outInfo) {
 
     ioStdParms->ioPrivatePluginData = st;
 
-    static_assert(sizeof(outInfo->outIdentifier) == sizeof(kPluginGuid), "prPluginID is expected to be a 16-byte GUID");
-    std::memcpy(&outInfo->outIdentifier, kPluginGuid, sizeof(kPluginGuid));
+    static_assert(sizeof(outInfo->outIdentifier.mGUID) >= sizeof(kPluginGuid), "GUID text does not fit prPluginID");
+    std::memcpy(outInfo->outIdentifier.mGUID, kPluginGuid, sizeof(kPluginGuid));
     outInfo->outPriority = 0;
     outInfo->outAudioAvailable = kPrFalse;
     outInfo->outAudioDefaultEnabled = kPrFalse;
@@ -143,16 +154,15 @@ tmResult DisposeInstance(const tmStdParms*, tmInstance* ioInstance) {
     return tmResult_Success;
 }
 
-tmResult QueryVideoMode(const tmStdParms*, const tmInstance*, csSDK_int32 inQueryIterationIndex,
-                        tmVideoMode* outMode) {
-    if (inQueryIterationIndex != 0) return tmResult_ErrorUnknown; // SDK-CHECK: end-of-iteration result
+// One mode only: returning tmResult_Success (not ContinueIterate) ends the query.
+tmResult QueryVideoMode(const tmStdParms*, const tmInstance*, csSDK_int32, tmVideoMode* outMode) {
     outMode->outWidth = 0;   // any size: we downscale ourselves
     outMode->outHeight = 0;
     outMode->outPARNum = 0;
     outMode->outPARDen = 0;
     outMode->outFieldType = prFieldsAny;
     outMode->outPixelFormat = PrPixelFormat_BGRA_4444_8u;
-    outMode->outStreamLabel = 0;
+    outMode->outStreamLabel = PrSDKString{}; // {0} = normal stream
     outMode->outLatency = 0;
     return tmResult_Success;
 }
@@ -181,7 +191,7 @@ tmResult PushVideo(const tmStdParms* inStdParms, const tmInstance*, const tmPush
                 const int w = bounds.right - bounds.left;
                 const int h = bounds.bottom - bounds.top;
                 st->core->submitFrameBGRA(reinterpret_cast<const uint8_t*>(pixels), w, h, rowBytes,
-                                          st->settings.flip);
+                                          st->bottomUp != st->settings.invert);
             }
         }
         // "The transmitter is responsible for disposing of all passed in PPixes."
@@ -192,10 +202,9 @@ tmResult PushVideo(const tmStdParms* inStdParms, const tmInstance*, const tmPush
 
 } // namespace
 
-// SDK-CHECK: exported entry point name/signature (tmEntryFunc in PrSDKTransmit.h).
-extern "C" __declspec(dllexport) tmResult xTransmitPluginEntry(csSDK_int32 inInterfaceVersion, prBool inLoadModule,
-                                                               piSuitesPtr, tmModule* outModule) {
-    (void)inInterfaceVersion;
+// Premiere looks this export up by name (same as the SDK's Transmitter sample).
+extern "C" DllExport PREMPLUGENTRY xTransmitEntry(csSDK_int32, prBool inLoadModule, piSuitesPtr,
+                                                   tmModule* outModule) {
     if (!inLoadModule) return tmResult_Success; // unload: nothing global to free
     std::memset(outModule, 0, sizeof(*outModule)); // unsupported calls must be 0
     outModule->Startup = Startup;
