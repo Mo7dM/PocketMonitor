@@ -105,7 +105,7 @@ try {
         Write-Host "  1. Open Premiere Pro > Edit > Preferences > Playback"
         Write-Host "  2. Under Video Device, tick 'ScreenToPhone (Wi-Fi monitor)'"
         Write-Host "  3. Click Setup to see the address to open on your phone"
-        Write-Host "     (it contains a secret key and changes each time Premiere starts)"
+        Write-Host "     (it ends with a short password and stays the same, so you can bookmark it)"
         Write-Host "  4. If Windows Firewall asks about Premiere, allow Private networks"
     }
     Finish 0

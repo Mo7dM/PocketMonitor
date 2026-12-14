@@ -55,7 +55,7 @@
   function setState(text, ok) { stateEl.textContent = text; dot.classList.toggle('on', ok); }
 
   function fit() {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2); // the stream is <= 1280 px wide anyway
+    const dpr = Math.min(window.devicePixelRatio || 1, 2); // sharper than this costs a lot and gains little
     canvas.width = Math.round(innerWidth * dpr);
     canvas.height = Math.round(innerHeight * dpr);
     if (lastImage) draw(lastImage);
@@ -111,10 +111,14 @@
   async function checkKey() {
     try {
       const r = await fetch('/status' + location.search, { cache: 'no-store' });
+      if (r.status === 429) { // too many wrong passwords from this device: wait it out
+        wait.style.display = 'flex';
+        wait.textContent = 'Too many wrong passwords. Wait a minute, then open the address again.';
+        return false;
+      }
       if (r.status === 403) {
         wait.style.display = 'flex';
-        wait.innerHTML = '';
-        wait.textContent = 'This link is missing its key or is out of date. ' +
+        wait.textContent = 'Wrong or missing password in this address. ' +
           'Open the full address from Premiere Pro: Preferences › Playback › ScreenToPhone › Setup.';
         return false;
       }

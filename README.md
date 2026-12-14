@@ -28,7 +28,9 @@ Notes:
 ## Security and privacy
 
 - The server only starts after you enable the device in Premiere's Playback preferences.
-- Every address contains a random secret key (`?k=…`) that changes each time Premiere Pro starts. Requests without it are refused.
+- Every address contains a short password (`?k=…`, 6 easy-to-type characters). It is created once and saved in the settings file, so the address stays the same and you can bookmark it on your phone. Requests without it are refused.
+- After 10 wrong passwords within a minute, that device is blocked for the rest of the minute. This makes guessing impractical even though the password is short.
+- To change the password, edit `key` in the settings file, or delete that line to get a new random one. Phones then need the new address.
 - Requests are also refused when they come through another website: the Host must be an IP address, and the WebSocket Origin must match.
 - The stream is plain HTTP on your local network, not encrypted. Anyone who has the full address and is on the same network can watch. Don't share the address, and use it on networks you trust.
 - Nothing is sent to the internet.
@@ -39,10 +41,11 @@ Settings are in `%APPDATA%\ScreenToPhone\settings.ini`. Restart Premiere Pro aft
 
 | Key | Default | Meaning |
 |---|---|---|
-| `port` | 8765 | First port to try. If it's busy, the next 9 are tried. |
-| `maxWidth` | 1280 | Frames are scaled down to this width (320–3840). |
+| `port` | 8765 | First port to try (1024–65535). If it's busy, the next 9 are tried. |
+| `maxWidth` | 1920 | Frames are scaled down to this width (320–3840). |
 | `quality` | 75 | JPEG quality (10–100). |
 | `invert` | 0 | Orientation is detected automatically. Set 1 only if the picture is upside down. |
+| `key` | random | Password in the phone address: 6–64 letters, digits, `-`, `_` or `.`. Delete the line to get a new random one. |
 
 ## Build from source (developers)
 
@@ -66,7 +69,9 @@ Without the SDK, only the streaming core and the test app are built.
 ```powershell
 .\build\Release\s2p_testsource.exe
 ```
-This streams a moving test pattern. Open one of the printed addresses on your phone.
+This streams a moving test pattern. Open one of the printed addresses on your phone. The test app makes a new random key every time it starts.
+
+Note: `ctest` loads the plugin like Premiere does, so it creates `%APPDATA%\ScreenToPhone\settings.ini` if it doesn't exist yet.
 
 ### Layout
 
@@ -81,7 +86,7 @@ This streams a moving test pattern. Open one of the printed addresses on your ph
 
 ### Endpoints
 
-All of these require `?k=<key>`.
+All of these require `?k=<key>`. After 10 wrong keys in a minute, a device gets `429 Too Many Requests` until the minute is over.
 
 - `/`: viewer page
 - `/ws`: WebSocket; each binary message is one JPEG frame

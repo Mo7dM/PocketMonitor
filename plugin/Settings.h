@@ -5,8 +5,8 @@
 #include <windows.h>
 #include <shlobj.h>
 #include <bcrypt.h>
-#include <cctype>
 
+#include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -74,27 +74,27 @@ struct PluginSettings {
             if (*p == ';' || *p == '#') continue;
             char* eq = strchr(p, '=');
             if (!eq) continue;
-            std::string key(p, eq);
-            while (!key.empty() && (key.back() == ' ' || key.back() == '\t')) key.pop_back();
-            if (key == "key") {
+            std::string name(p, eq);
+            while (!name.empty() && (name.back() == ' ' || name.back() == '\t')) name.pop_back();
+            if (name == "key") {
                 std::string val(eq + 1);
                 while (!val.empty() && strchr(" \t\r\n", val.back())) val.pop_back();
                 size_t b = val.find_first_not_of(" \t");
                 val = b == std::string::npos ? std::string() : val.substr(b);
-                if (keyIsValid(val)) this->key = val;
+                if (keyIsValid(val)) key = val;
                 continue;
             }
             char* end = nullptr;
             const long v = strtol(eq + 1, &end, 10); // saturates instead of overflowing
             if (end == eq + 1) continue;
             auto clampInt = [](long x, long lo, long hi) { return static_cast<int>(x < lo ? lo : x > hi ? hi : x); };
-            if (key == "port") port = clampInt(v, 1024, 65535);
-            else if (key == "maxWidth") maxWidth = clampInt(v, 320, 3840);
-            else if (key == "quality") jpegQuality = clampInt(v, 10, 100);
-            else if (key == "invert") invert = v != 0;
+            if (name == "port") port = clampInt(v, 1024, 65535);
+            else if (name == "maxWidth") maxWidth = clampInt(v, 320, 3840);
+            else if (name == "quality") jpegQuality = clampInt(v, 10, 100);
+            else if (name == "invert") invert = v != 0;
         }
         fclose(f);
-        if (this->key.empty()) { this->key = newRandomKey(); save(); } // older file without a key
+        if (key.empty()) { key = newRandomKey(); save(); } // older file without a key
     }
 
     void save() const {

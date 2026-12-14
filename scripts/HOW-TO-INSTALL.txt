@@ -19,9 +19,11 @@ TURN IT ON
 WATCH
   Open the address on your phone (same Wi-Fi as the PC),
   then play or scrub the timeline.
-  The address contains a secret key and changes each time Premiere starts.
-  Anyone who has the full address and is on your network can watch,
-  so don't share it.
+  The address ends with a short password (?k=...). It stays the same,
+  so you can bookmark it on your phone. Anyone who has the full address
+  and is on your network can watch, so don't share it.
+  To change the password: edit "key" in the settings file
+  (%APPDATA%\ScreenToPhone\settings.ini) and restart Premiere Pro.
 
 REMOVE
   Double-click Uninstall.cmd

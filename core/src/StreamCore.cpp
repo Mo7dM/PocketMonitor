@@ -69,6 +69,13 @@ std::string randomHex(size_t bytes) {
     return out;
 }
 
+bool keyIsUrlSafe(const std::string& k) {
+    if (k.size() < 6 || k.size() > 64) return false;
+    for (char c : k)
+        if (!(std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_' || c == '.')) return false;
+    return true;
+}
+
 // Host header must name this machine by IP literal or localhost. A DNS name
 // here means the page was reached through someone else's domain (rebinding).
 bool hostIsAllowed(const std::string& hostHeader) {
@@ -269,8 +276,8 @@ struct StreamCore::Impl {
             sockaddr_in peer{};
             int peerLen = sizeof(peer);
             SOCKET c = accept(ls, reinterpret_cast<sockaddr*>(&peer), &peerLen);
-            const uint32_t peerIp = peer.sin_addr.s_addr;
             if (c == INVALID_SOCKET) continue;
+            const uint32_t peerIp = peer.sin_addr.s_addr;
 
             DWORD sendTimeoutMs = 3000;
             setsockopt(c, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&sendTimeoutMs), sizeof(sendTimeoutMs));
@@ -359,13 +366,13 @@ struct StreamCore::Impl {
         if (!hostIsAllowed(host)) { sendText(s, "403 Forbidden", "Open this page by IP address."); return; }
         if (path == "/favicon.ico") { sendText(s, "404 Not Found", ""); return; }
         if (cfg.requireKey && lockedOut(peerIp)) {
-            sendText(s, "429 Too Many Requests", "Too many wrong keys. Wait a minute and try again.");
+            sendText(s, "429 Too Many Requests", "Too many wrong passwords. Wait a minute and try again.");
             return;
         }
         if (cfg.requireKey && !constantTimeEquals(queryParam(query, "k"), key)) {
             recordBadKey(peerIp);
             sendText(s, "403 Forbidden",
-                     "Missing or wrong key.\nOpen the full address shown in Premiere Pro: "
+                     "Missing or wrong password in the address.\nOpen the full address shown in Premiere Pro: "
                      "Preferences > Playback > ScreenToPhone > Setup.");
             return;
         }
@@ -520,6 +527,12 @@ bool StreamCore::start() {
     if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) { m.setError("WSAStartup failed"); return false; }
     m.wsaStarted = true;
 
+    // The key goes into URLs as-is, so only URL-safe characters are accepted.
+    if (!m.cfg.fixedKey.empty() && !keyIsUrlSafe(m.cfg.fixedKey)) {
+        m.setError("invalid key: use 6-64 letters, digits, - _ or .");
+        stop();
+        return false;
+    }
     m.key = m.cfg.fixedKey.empty() ? randomHex(16) : m.cfg.fixedKey;
     if (m.cfg.requireKey && m.key.empty()) { m.setError("could not generate a random key"); stop(); return false; }
     {
