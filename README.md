@@ -14,7 +14,7 @@ Premiere (Transmit plugin) -> downscale + JPEG (WIC) -> WebSocket -> phone brows
 | `web/index.html` | Phone viewer page, embedded into the binary at build time. |
 | `test/TestSource.cpp` | Streams a moving test pattern, so you can test without Premiere. |
 | `plugin/` | Premiere Pro Transmit plugin (`ScreenToPhone.prm`). |
-| `scripts/install-plugin.ps1` | Copies the `.prm` into Adobe's plug-in folder. |
+| `scripts/` | Double-click installer (`Install.cmd`, `Uninstall.cmd`). Every build packs it with the `.prm` into `dist/`. |
 
 ## Build
 
@@ -37,7 +37,7 @@ Open the printed `http://192.168.x.x:8765/` address on your phone. The phone mus
 
 ## Install into Premiere
 
-1. Close Premiere. In an **Administrator** PowerShell, run `scripts\install-plugin.ps1`.
+1. Double-click `dist\ScreenToPhone\Install.cmd` and click **Yes** when Windows asks for admin permission. It waits for Premiere to close if it is open. `dist\ScreenToPhone.zip` is the same folder, ready to copy to another PC. `Uninstall.cmd` removes it.
 2. In Premiere: **Preferences → Playback → Video Device**, tick **ScreenToPhone (Wi‑Fi monitor)**. The **Setup** button shows the phone URL and copies it to the clipboard.
 3. Open the URL on your phone, then play or scrub the timeline.
 

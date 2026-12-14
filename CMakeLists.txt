@@ -53,6 +53,22 @@ if(EXISTS "${PREMIERE_SDK_DIR}/Examples/Headers/PrSDKTransmit.h")
   target_compile_definitions(ScreenToPhone PRIVATE UNICODE _UNICODE PRWIN_ENV)
   target_link_libraries(ScreenToPhone PRIVATE s2p_core shell32 user32)
   message(STATUS "Premiere SDK found: building ScreenToPhone.prm")
+
+  # Ready-to-share package: dist/ScreenToPhone/ (double-click Install.cmd) + zip.
+  set(DIST_DIR "${CMAKE_SOURCE_DIR}/dist/ScreenToPhone")
+  file(MAKE_DIRECTORY "${DIST_DIR}")
+  add_custom_command(TARGET ScreenToPhone POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${DIST_DIR}"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "$<TARGET_FILE:ScreenToPhone>"
+            "${CMAKE_SOURCE_DIR}/scripts/Install.cmd"
+            "${CMAKE_SOURCE_DIR}/scripts/Uninstall.cmd"
+            "${CMAKE_SOURCE_DIR}/scripts/installer.ps1"
+            "${CMAKE_SOURCE_DIR}/scripts/HOW-TO-INSTALL.txt"
+            "${DIST_DIR}"
+    COMMAND ${CMAKE_COMMAND} -E tar cf "${CMAKE_SOURCE_DIR}/dist/ScreenToPhone.zip" --format=zip ScreenToPhone
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/dist"
+    COMMENT "Packaging dist/ScreenToPhone.zip")
 else()
   message(STATUS "Premiere SDK not found at ${PREMIERE_SDK_DIR} - skipping plugin (core + test app only)")
 endif()
