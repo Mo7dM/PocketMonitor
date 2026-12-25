@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.0 (unreleased)
+
+- macOS version: the same plugin as a universal `PocketMonitor.bundle` (Apple silicon and Intel, macOS 12+), with an installer package.
+
 ## 0.1.1 (2026-12-14)
 
 - Renamed from ScreenToPhone to PocketMonitor.

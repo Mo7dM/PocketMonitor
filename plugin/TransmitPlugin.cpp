@@ -18,7 +18,11 @@
 #include "Settings.h"
 #include "pmon/StreamCore.h"
 
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include "SetupDialogMac.h"
+#endif
 
 #include <cstring>
 #include <memory>
@@ -48,7 +52,9 @@ struct PluginState {
 
 PluginState* stateOf(const tmStdParms* p) { return static_cast<PluginState*>(p->ioPrivatePluginData); }
 
+#ifdef _WIN32
 std::wstring widen(const std::string& s) { return std::wstring(s.begin(), s.end()); } // ASCII only
+#endif
 
 // Starts the server the first time it is needed. Safe to call repeatedly.
 void ensureServer(PluginState* st) {
@@ -121,6 +127,7 @@ tmResult Shutdown(tmStdParms* ioStdParms) {
     return tmResult_Success;
 }
 
+#ifdef _WIN32
 bool copyToClipboard(HWND owner, const std::wstring& text) {
     if (!OpenClipboard(owner)) return false;
     bool ok = false;
@@ -176,6 +183,17 @@ tmResult SetupDialog(tmStdParms* ioStdParms, prParentWnd inParent) {
     }
     return tmResult_Success;
 }
+#else
+tmResult SetupDialog(tmStdParms* ioStdParms, prParentWnd) {
+    auto* st = stateOf(ioStdParms);
+    if (!st) return tmResult_Success;
+
+    // Opening Setup means the user wants to connect now.
+    ensureServer(st);
+    pmon::showSetupDialog(*st->core, pmon::PluginSettings::path());
+    return tmResult_Success;
+}
+#endif
 
 tmResult NeedsReset(const tmStdParms*, prBool* outResetModule) {
     *outResetModule = kPrFalse;

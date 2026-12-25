@@ -1,11 +1,25 @@
 cmake_minimum_required(VERSION 3.20)
-project(PocketMonitor VERSION 0.1.1 LANGUAGES CXX)
+
+if(APPLE) # these must be set before project()
+  set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "Premiere runs natively on both")
+  set(CMAKE_OSX_DEPLOYMENT_TARGET "12.0" CACHE STRING "Oldest supported macOS")
+  if(NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type")
+  endif()
+endif()
+
+project(PocketMonitor VERSION 0.2.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-if(NOT WIN32)
-  message(FATAL_ERROR "PocketMonitor currently targets Windows only")
+if(APPLE)
+  enable_language(OBJCXX)
+  set(CMAKE_OBJCXX_STANDARD 17)
+  set(CMAKE_OBJCXX_STANDARD_REQUIRED ON)
+  add_compile_options($<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>)
+elseif(NOT WIN32)
+  message(FATAL_ERROR "PocketMonitor targets Windows and macOS only")
 endif()
 if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
   message(FATAL_ERROR "Premiere Pro is 64-bit only: configure with -A x64")
@@ -16,7 +30,9 @@ set(PREMIERE_SDK_DIR "${PROJECT_SOURCE_DIR}/sdk" CACHE PATH "Adobe Premiere Pro 
 
 # Static MSVC runtime so the .prm has no VC++ redistributable dependency.
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-add_compile_definitions(WIN32_LEAN_AND_MEAN)
+if(WIN32)
+  add_compile_definitions(WIN32_LEAN_AND_MEAN)
+endif()
 enable_testing()
 
 # --- Embed web/index.html as a byte array --------------------------------
@@ -31,13 +47,19 @@ add_custom_command(
 # --- Streaming core (no Adobe dependency) ---------------------------------
 add_library(pmon_core STATIC
   core/src/StreamCore.cpp
-  core/src/JpegEncoder.cpp
+  $<IF:$<BOOL:${APPLE}>,core/src/JpegEncoder_mac.mm,core/src/JpegEncoder.cpp>
   "${VIEWER_INC}")
 target_include_directories(pmon_core
   PUBLIC  core/include
   PRIVATE core/src "${PROJECT_BINARY_DIR}/generated")
-target_compile_definitions(pmon_core PRIVATE UNICODE _UNICODE NOMINMAX)
-target_link_libraries(pmon_core PUBLIC ws2_32 iphlpapi windowscodecs ole32 oleaut32 bcrypt)
+if(APPLE)
+  target_compile_options(pmon_core PRIVATE -Wall -Wextra)
+  target_link_libraries(pmon_core PUBLIC "-framework Accelerate" "-framework CoreGraphics"
+                        "-framework Foundation" "-framework ImageIO" "-framework SystemConfiguration")
+else()
+  target_compile_definitions(pmon_core PRIVATE UNICODE _UNICODE NOMINMAX)
+  target_link_libraries(pmon_core PUBLIC ws2_32 iphlpapi windowscodecs ole32 oleaut32 bcrypt)
+endif()
 if(MSVC)
   target_compile_options(pmon_core PRIVATE /W4 /permissive-)
 endif()
@@ -48,7 +70,9 @@ target_link_libraries(pmon_testsource PRIVATE pmon_core)
 target_compile_definitions(pmon_testsource PRIVATE NOMINMAX)
 
 # --- Premiere Pro Transmit plugin (only when the SDK is present) ----------
-if(EXISTS "${PREMIERE_SDK_DIR}/Examples/Headers/PrSDKTransmit.h")
+if(APPLE)
+  include(cmake/MacPlugin.cmake)
+elseif(EXISTS "${PREMIERE_SDK_DIR}/Examples/Headers/PrSDKTransmit.h")
   set(SDK_INCLUDES "${PREMIERE_SDK_DIR}/Examples/Headers" "${PREMIERE_SDK_DIR}/Examples/Utils")
 
   add_library(PocketMonitor MODULE plugin/TransmitPlugin.cpp)
