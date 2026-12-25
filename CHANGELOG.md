@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Windows: the Setup dialog shows the phone address as a QR code to scan with the phone's camera, with a Copy address button.
+
 ## 0.2.0 (2026-12-25)
 
 - macOS version: the same plugin as a universal `PocketMonitor.bundle` (Apple silicon and Intel, macOS 12+), with an installer package.

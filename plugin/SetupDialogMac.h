@@ -1,4 +1,4 @@
-// The Setup dialog on macOS (Windows uses message boxes, see TransmitPlugin.cpp).
+// The Setup dialog on macOS (Windows: SetupDialogWin.h).
 #pragma once
 
 #include "pmon/StreamCore.h"

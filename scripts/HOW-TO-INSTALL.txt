@@ -13,7 +13,8 @@ INSTALL
 TURN IT ON
   1. Open Premiere Pro > Edit > Preferences > Playback
   2. Under "Video Device", tick "PocketMonitor (phone over Wi-Fi)"
-  3. Click "Setup": it shows the address to open on your phone
+  3. Click "Setup": scan the QR code with your phone's camera,
+     or open the address it shows
   4. If Windows Firewall asks about Premiere, allow "Private networks" only
 
 WATCH

@@ -20,6 +20,7 @@
 
 #ifdef _WIN32
 #include <windows.h>
+#include "SetupDialogWin.h"
 #else
 #include "SetupDialogMac.h"
 #endif
@@ -128,23 +129,6 @@ tmResult Shutdown(tmStdParms* ioStdParms) {
 }
 
 #ifdef _WIN32
-bool copyToClipboard(HWND owner, const std::wstring& text) {
-    if (!OpenClipboard(owner)) return false;
-    bool ok = false;
-    EmptyClipboard();
-    const size_t bytes = (text.size() + 1) * sizeof(wchar_t);
-    if (HGLOBAL h = GlobalAlloc(GMEM_MOVEABLE, bytes)) {
-        if (void* p = GlobalLock(h)) {
-            std::memcpy(p, text.c_str(), bytes);
-            GlobalUnlock(h);
-            ok = SetClipboardData(CF_UNICODETEXT, h) != nullptr;
-        }
-        if (!ok) GlobalFree(h);
-    }
-    CloseClipboard();
-    return ok;
-}
-
 tmResult SetupDialog(tmStdParms* ioStdParms, prParentWnd inParent) {
     auto* st = stateOf(ioStdParms);
     const HWND owner = static_cast<HWND>(inParent);
@@ -161,7 +145,9 @@ tmResult SetupDialog(tmStdParms* ioStdParms, prParentWnd inParent) {
     }
 
     const auto urls = st->core->viewerUrls();
-    std::wstring msg = L"Open this address on your phone (same Wi-Fi as this PC):\n\n";
+    std::wstring msg = urls.empty() ? L"Open this address on your phone (same Wi-Fi as this PC):\n\n"
+                                    : L"Scan the code with your phone's camera, or open this address\n"
+                                      L"(same Wi-Fi as this PC):\n\n";
     if (urls.empty()) {
         msg += L"    (no network connection found)\n";
     } else {
@@ -174,13 +160,7 @@ tmResult SetupDialog(tmStdParms* ioStdParms, prParentWnd inParent) {
     msg += L"\nThe address stays the same, so you can bookmark it. Its password (key=) is in the settings file.";
     msg += L"\nPhones connected: " + std::to_wstring(st->core->clientCount());
     msg += L"\nSettings file: " + pmon::PluginSettings::path();
-    if (!urls.empty()) {
-        msg += L"\n\nCopy the first address to the clipboard?";
-        if (MessageBoxW(owner, msg.c_str(), L"PocketMonitor", MB_YESNO | MB_ICONINFORMATION) == IDYES)
-            copyToClipboard(owner, widen(urls[0]));
-    } else {
-        MessageBoxW(owner, msg.c_str(), L"PocketMonitor", MB_OK | MB_ICONINFORMATION);
-    }
+    pmon::showSetupWindow(owner, msg, urls.empty() ? std::wstring() : widen(urls[0]));
     return tmResult_Success;
 }
 #else

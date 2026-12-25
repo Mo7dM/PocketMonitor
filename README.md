@@ -16,7 +16,7 @@ Premiere (Transmit plugin) -> downscale + JPEG -> WebSocket -> phone browser
 2. Right-click the zip, choose **Extract All…**, then open the extracted folder.
 3. Double-click **`Install.cmd`** and click **Yes** when Windows asks for administrator permission. It waits for Premiere Pro to close if it is open.
 4. In Premiere Pro: **Edit → Preferences → Playback**. Under **Video Device**, tick **PocketMonitor (phone over Wi‑Fi)** and click **Setup**.
-5. Open the address shown on your phone. The phone must be on the same Wi‑Fi as the PC. Then play or scrub the timeline.
+5. Scan the QR code with your phone's camera, or type the address shown. The phone must be on the same Wi‑Fi as the PC. Then play or scrub the timeline.
 
 To remove it, double-click **`Uninstall.cmd`**.
 
@@ -123,7 +123,7 @@ All of these require `?k=<key>`. After 10 wrong keys in a minute, a device gets 
 - [x] JPEG over WebSocket
 - [x] Verified against the SDK 27.0 headers and Transmitter sample, plus automated host test
 - [ ] Confirm in real Premiere Pro sessions (HDR / 10-bit sequences, multiple monitors)
-- [ ] QR code in the Setup dialog
+- [x] QR code in the Setup dialog (Windows; the Mac dialog still shows the address only)
 - [ ] Audio
 - [ ] Hardware H.264 over WebRTC for lower bandwidth and latency
 
