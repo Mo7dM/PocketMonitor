@@ -4,5 +4,8 @@
 *.bat text eol=crlf
 *.ps1 text eol=crlf
 scripts/*.txt text eol=crlf
+*.sh text eol=lf
+*.command text eol=lf
+scripts/mac/*.txt text eol=lf
 *.prm binary
 *.zip binary

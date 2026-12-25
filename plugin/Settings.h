@@ -1,10 +1,17 @@
-// Plugin settings stored in %APPDATA%\PocketMonitor\settings.ini
+// Plugin settings stored in %APPDATA%\PocketMonitor\settings.ini (Windows) or
+// ~/Library/Application Support/PocketMonitor/settings.ini (macOS)
 // (simple key=value file, created with defaults on first run).
 #pragma once
 
+#ifdef _WIN32
 #include <windows.h>
 #include <shlobj.h>
 #include <bcrypt.h>
+#else
+#include <pwd.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 #include <cctype>
 #include <cstdio>
@@ -41,13 +48,18 @@ struct PluginSettings {
         std::string out;
         while (out.size() < 6) {
             unsigned char b;
+#ifdef _WIN32
             if (BCryptGenRandom(nullptr, &b, 1, BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0) return {};
+#else
+            arc4random_buf(&b, 1);
+#endif
             if (b >= 256 - 256 % n) continue; // reject to avoid modulo bias
             out.push_back(alphabet[b % n]);
         }
         return out;
     }
 
+#ifdef _WIN32
     static std::wstring folder() {
         wchar_t* appdata = nullptr;
         std::wstring dir;
@@ -70,10 +82,36 @@ struct PluginSettings {
         MoveFileW(old.c_str(), folder().c_str()); // fails harmlessly if there is no old folder
     }
 
+    static FILE* open(bool write) {
+        FILE* f = nullptr;
+        return _wfopen_s(&f, path().c_str(), write ? L"w" : L"r") == 0 ? f : nullptr;
+    }
+    static void createFolder() { CreateDirectoryW(folder().c_str(), nullptr); }
+#else
+    static std::string folder() {
+        const char* home = getenv("HOME");
+        if (!home || !*home) {
+            const passwd* pw = getpwuid(getuid());
+            home = pw ? pw->pw_dir : "";
+        }
+        return std::string(home) + "/Library/Application Support/PocketMonitor";
+    }
+    static std::string path() { return folder() + "/settings.ini"; }
+
+    static void moveOldSettings() {} // ScreenToPhone never existed for Mac
+
+    static FILE* open(bool write) {
+        FILE* f = fopen(path().c_str(), write ? "w" : "r");
+        if (f) fchmod(fileno(f), 0600); // it holds the password
+        return f;
+    }
+    static void createFolder() { mkdir(folder().c_str(), 0700); }
+#endif
+
     void load() {
         moveOldSettings();
-        FILE* f = nullptr;
-        if (_wfopen_s(&f, path().c_str(), L"r") != 0 || !f) { key = newRandomKey(); save(); return; }
+        FILE* f = open(false);
+        if (!f) { key = newRandomKey(); save(); return; }
         char line[256];
         bool first = true;
         while (fgets(line, sizeof(line), f)) {
@@ -110,9 +148,9 @@ struct PluginSettings {
     }
 
     void save() const {
-        CreateDirectoryW(folder().c_str(), nullptr);
-        FILE* f = nullptr;
-        if (_wfopen_s(&f, path().c_str(), L"w") != 0 || !f) return;
+        createFolder();
+        FILE* f = open(true);
+        if (!f) return;
         fprintf(f, "; PocketMonitor settings - restart Premiere Pro after editing\n");
         fprintf(f, "port = %d\nmaxWidth = %d\nquality = %d\ninvert = %d\n", port, maxWidth, jpegQuality, invert ? 1 : 0);
         fprintf(f, "; Password in the phone address. Change it to your own (6-64 letters,\n"

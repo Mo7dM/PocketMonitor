@@ -1,12 +1,15 @@
 #include "pmon/StreamCore.h"
 
 #include "JpegEncoder.h"
+#include "Platform.h"
 #include "Sha1Base64.h"
 
-#include <winsock2.h>
-#include <ws2tcpip.h>
-#include <iphlpapi.h>
-#include <bcrypt.h>
+#ifdef __APPLE__
+#include <SystemConfiguration/SystemConfiguration.h>
+#include <ifaddrs.h>
+#include <net/if.h>
+#include <set>
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -61,8 +64,7 @@ bool constantTimeEquals(const std::string& a, const std::string& b) {
 
 std::string randomHex(size_t bytes) {
     std::vector<unsigned char> buf(bytes);
-    if (BCryptGenRandom(nullptr, buf.data(), static_cast<ULONG>(buf.size()), BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0)
-        return {};
+    if (!detail::randomBytes(buf.data(), buf.size())) return {};
     static const char* hex = "0123456789abcdef";
     std::string out;
     for (unsigned char c : buf) { out.push_back(hex[c >> 4]); out.push_back(hex[c & 15]); }
@@ -104,7 +106,7 @@ std::string queryParam(const std::string& query, const std::string& name) {
 bool sendAll(SOCKET s, const void* data, size_t len) {
     const char* p = static_cast<const char*>(data);
     while (len > 0) {
-        const int n = send(s, p, static_cast<int>(std::min<size_t>(len, 1 << 20)), 0);
+        const int n = static_cast<int>(send(s, p, static_cast<int>(std::min<size_t>(len, 1 << 20)), 0));
         if (n <= 0) return false;
         p += n;
         len -= static_cast<size_t>(n);
@@ -149,6 +151,33 @@ bool sendWsFrame(SOCKET s, uint8_t opcode, const uint8_t* data, size_t len) {
     return sendAll(s, hdr, hl) && (len == 0 || sendAll(s, data, len));
 }
 
+#ifdef __APPLE__
+// Names (en0, ...) of the network interfaces that have an IPv4 router.
+std::set<std::string> interfacesWithRouter() {
+    std::set<std::string> names;
+    SCDynamicStoreRef store = SCDynamicStoreCreate(nullptr, CFSTR("PocketMonitor"), nullptr, nullptr);
+    if (!store) return names;
+    if (CFArrayRef keys = SCDynamicStoreCopyKeyList(store, CFSTR("State:/Network/Service/[^/]+/IPv4"))) {
+        for (CFIndex i = 0; i < CFArrayGetCount(keys); ++i) {
+            CFPropertyListRef v = SCDynamicStoreCopyValue(store, static_cast<CFStringRef>(CFArrayGetValueAtIndex(keys, i)));
+            if (!v) continue;
+            if (CFGetTypeID(v) == CFDictionaryGetTypeID()) {
+                const auto dict = static_cast<CFDictionaryRef>(v);
+                const auto name = static_cast<CFStringRef>(CFDictionaryGetValue(dict, kSCPropInterfaceName));
+                char buf[IFNAMSIZ];
+                if (name && CFDictionaryContainsKey(dict, kSCPropNetIPv4Router) &&
+                    CFStringGetCString(name, buf, sizeof(buf), kCFStringEncodingUTF8))
+                    names.insert(buf);
+            }
+            CFRelease(v);
+        }
+        CFRelease(keys);
+    }
+    CFRelease(store);
+    return names;
+}
+#endif
+
 } // namespace
 
 struct StreamCore::Impl {
@@ -157,7 +186,9 @@ struct StreamCore::Impl {
     SOCKET listenSock = INVALID_SOCKET;
     std::atomic<uint16_t> actualPort{0};
     std::string key; // written only in start() before threads exist
+#ifdef _WIN32
     bool wsaStarted = false;
+#endif
     std::thread acceptThread;
     std::thread encodeThread;
 
@@ -262,25 +293,21 @@ struct StreamCore::Impl {
     void acceptLoop() {
         const SOCKET ls = listenSock; // never changes while this thread runs
         while (running) {
-            fd_set rd;
-            FD_ZERO(&rd);
-            FD_SET(ls, &rd);
-            timeval tv{0, 250 * 1000};
-            const int r = select(0, &rd, nullptr, nullptr, &tv);
+            const bool ready = detail::waitReadable(ls, 250);
             {
                 std::lock_guard<std::mutex> lk(clientsMu);
                 reapClientsLocked();
             }
-            if (r <= 0 || !running) continue;
+            if (!ready || !running) continue;
 
             sockaddr_in peer{};
-            int peerLen = sizeof(peer);
+            socklen_t peerLen = sizeof(peer);
             SOCKET c = accept(ls, reinterpret_cast<sockaddr*>(&peer), &peerLen);
             if (c == INVALID_SOCKET) continue;
             const uint32_t peerIp = peer.sin_addr.s_addr;
 
-            DWORD sendTimeoutMs = 3000;
-            setsockopt(c, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&sendTimeoutMs), sizeof(sendTimeoutMs));
+            detail::prepareSocket(c);
+            detail::setTimeout(c, SO_SNDTIMEO, 3000);
             if (connections.load() >= cfg.maxConnections) {
                 sendText(c, "503 Service Unavailable", "Too many connections");
                 closesocket(c);
@@ -323,8 +350,7 @@ struct StreamCore::Impl {
     }
 
     void handleConnection(SOCKET s, uint32_t peerIp) {
-        DWORD recvTimeoutMs = 2000;
-        setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&recvTimeoutMs), sizeof(recvTimeoutMs));
+        detail::setTimeout(s, SO_RCVTIMEO, 2000);
 
         // Read the request head with an overall deadline (slow senders can't hold a thread).
         std::string req;
@@ -332,9 +358,9 @@ struct StreamCore::Impl {
         char buf[2048];
         while (req.find("\r\n\r\n") == std::string::npos) {
             if (Clock::now() > deadline || req.size() > kMaxRequestHead) return;
-            const int n = recv(s, buf, sizeof(buf), 0);
+            const int n = static_cast<int>(recv(s, buf, sizeof(buf), 0));
             if (n <= 0) {
-                if (n < 0 && WSAGetLastError() == WSAETIMEDOUT) continue;
+                if (n < 0 && detail::recvTimedOut()) continue;
                 return;
             }
             req.append(buf, static_cast<size_t>(n));
@@ -461,13 +487,9 @@ struct StreamCore::Impl {
     // Read and handle client->server frames. Returns false when the connection should end.
     bool pollIncoming(SOCKET s, std::vector<uint8_t>& inBuf, Clock::time_point& lastHeard) {
         for (int reads = 0; reads < 16; ++reads) {
-            fd_set rd;
-            FD_ZERO(&rd);
-            FD_SET(s, &rd);
-            timeval tv{0, 0};
-            if (select(0, &rd, nullptr, nullptr, &tv) <= 0) break;
+            if (!detail::waitReadable(s, 0)) break;
             char buf[4096];
-            const int n = recv(s, buf, sizeof(buf), 0);
+            const int n = static_cast<int>(recv(s, buf, sizeof(buf), 0));
             if (n <= 0) return false;
             lastHeard = Clock::now();
             inBuf.insert(inBuf.end(), buf, buf + n);
@@ -523,9 +545,11 @@ bool StreamCore::start() {
     if (m.running) return true;
     m.setError("");
 
+#ifdef _WIN32
     WSADATA wsa;
     if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) { m.setError("WSAStartup failed"); return false; }
     m.wsaStarted = true;
+#endif
 
     // The key goes into URLs as-is, so only URL-safe characters are accepted.
     if (!m.cfg.fixedKey.empty() && !keyIsUrlSafe(m.cfg.fixedKey)) {
@@ -552,12 +576,20 @@ bool StreamCore::start() {
         if (p > 65535) break;
         SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
         if (s == INVALID_SOCKET) { lastErr = WSAGetLastError(); break; }
-        BOOL excl = TRUE; // don't let another process share the port
-        setsockopt(s, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<const char*>(&excl), sizeof(excl));
+        detail::prepareListener(s);
+        BOOL on = TRUE;
+#ifdef _WIN32
+        // Don't let another process share the port.
+        setsockopt(s, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<const char*>(&on), sizeof(on));
+#else
+        // Reuse the port right after a restart, so the phone address stays the
+        // same. A port another program has open on all addresses is still refused.
+        setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &on, sizeof(on));
+#endif
         sockaddr_in addr{};
         addr.sin_family = AF_INET;
         addr.sin_addr.s_addr = htonl(INADDR_ANY);
-        addr.sin_port = htons(static_cast<u_short>(p));
+        addr.sin_port = htons(static_cast<uint16_t>(p));
         if (bind(s, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0 && listen(s, SOMAXCONN) == 0) {
             m.listenSock = s;
             m.actualPort = static_cast<uint16_t>(p);
@@ -567,7 +599,7 @@ bool StreamCore::start() {
         closesocket(s);
     }
     if (m.listenSock == INVALID_SOCKET) {
-        m.setError("no free port from " + std::to_string(m.cfg.port) + " (WSA error " + std::to_string(lastErr) + ")");
+        m.setError("no free port from " + std::to_string(m.cfg.port) + " (network error " + std::to_string(lastErr) + ")");
         stop();
         return false;
     }
@@ -608,7 +640,9 @@ void StreamCore::stop() {
         m.clients.clear();
     }
     m.actualPort = 0;
+#ifdef _WIN32
     if (m.wsaStarted) { WSACleanup(); m.wsaStarted = false; }
+#endif
 }
 
 bool StreamCore::running() const { return impl_->running; }
@@ -642,6 +676,7 @@ std::vector<std::string> StreamCore::viewerUrls() const {
     const std::string suffix = impl_->cfg.requireKey ? "/?k=" + impl_->key : "/";
 
     std::vector<std::pair<int, std::string>> found; // (priority, url)
+#ifdef _WIN32
     ULONG size = 16 * 1024;
     std::vector<uint8_t> buf(size);
     const ULONG flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER |
@@ -671,6 +706,27 @@ std::vector<std::string> StreamCore::viewerUrls() const {
             }
         }
     }
+#else
+    // Interfaces that have a router, like the adapters with a gateway above.
+    const std::set<std::string> routed = interfacesWithRouter();
+    ifaddrs* list = nullptr;
+    if (getifaddrs(&list) == 0) {
+        for (const ifaddrs* a = list; a; a = a->ifa_next) {
+            if (!a->ifa_addr || a->ifa_addr->sa_family != AF_INET) continue;
+            if (!(a->ifa_flags & IFF_UP) || !(a->ifa_flags & IFF_RUNNING) || (a->ifa_flags & IFF_LOOPBACK)) continue;
+            char ip[INET_ADDRSTRLEN] = {};
+            const auto* sin = reinterpret_cast<const sockaddr_in*>(a->ifa_addr);
+            if (!inet_ntop(AF_INET, &sin->sin_addr, ip, sizeof(ip))) continue;
+            if (strncmp(ip, "169.254.", 8) == 0) continue; // link-local, unreachable
+            const uint32_t h = ntohl(sin->sin_addr.s_addr);
+            const bool privateLan = (h >> 24) == 10 || (h >> 20) == 0xAC1 || (h >> 16) == 0xC0A8;
+            const bool physical = strncmp(a->ifa_name, "en", 2) == 0; // Wi-Fi and Ethernet; VPNs are utun, VMs bridge
+            const int prio = (routed.count(a->ifa_name) ? 0 : 4) + (privateLan ? 0 : 2) + (physical ? 0 : 1);
+            found.emplace_back(prio, "http://" + std::string(ip) + ":" + std::to_string(port) + suffix);
+        }
+        freeifaddrs(list);
+    }
+#endif
     std::stable_sort(found.begin(), found.end(), [](auto& a, auto& b) { return a.first < b.first; });
     std::vector<std::string> urls;
     for (auto& f : found) urls.push_back(f.second);
